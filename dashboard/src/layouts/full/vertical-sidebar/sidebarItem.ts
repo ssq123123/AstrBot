@@ -27,6 +27,11 @@ const sidebarItem: menu[] = [
     to: '/welcome',
   },
   {
+    title: 'core.navigation.customerServiceWorkbench',
+    icon: 'mdi-headset',
+    to: '/customer-service/workbench',
+  },
+  {
     title: 'core.navigation.platforms',
     icon: 'mdi-robot',
     to: '/platforms',
