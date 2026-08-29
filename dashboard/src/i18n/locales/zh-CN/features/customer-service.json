@@ -1,0 +1,141 @@
+{
+  "page": {
+    "eyebrow": "Customer Service / Operator",
+    "title": "智能客服工作台",
+    "demoMode": "Demo 数据",
+    "loading": "正在准备坐席工作台",
+    "loadingDescription": "加载坐席身份、会话队列与实时事件通道。",
+    "loadError": "工作台加载失败",
+    "retry": "重新加载",
+    "noSelectionTitle": "选择一条会话开始处理",
+    "noSelectionDescription": "从左侧队列进入会话，查看消息、AI 建议和客户上下文。",
+    "backToQueue": "返回会话队列"
+  },
+  "connection": {
+    "connecting": "正在连接",
+    "connected": "实时连接",
+    "disconnected": "连接已断开",
+    "disconnectedDescription": "实时事件通道已断开。页面保留当前数据，可手动刷新，发送前请确认状态仍然有效。",
+    "reconnect": "重新连接"
+  },
+  "queue": {
+    "eyebrow": "Live Queues",
+    "title": "会话队列",
+    "refresh": "刷新队列",
+    "searchPlaceholder": "搜索客户、消息或会话 ID",
+    "filtersLabel": "会话筛选",
+    "filters": {
+      "all": "全部",
+      "pending": "待人工",
+      "unread": "未读",
+      "mine": "我接管的",
+      "overdue": "超时"
+    },
+    "waitMinutes": "等待 {count} 分钟",
+    "waitHours": "等待 {count} 小时",
+    "emptyTitle": "当前筛选下没有会话",
+    "emptyDescription": "调整筛选条件，或刷新队列获取最新状态。"
+  },
+  "modes": {
+    "bot": "BOT",
+    "pendingReview": "待确认",
+    "human": "HUMAN"
+  },
+  "timeline": {
+    "emptyTitle": "尚无消息",
+    "emptyDescription": "客户或系统产生新消息后会显示在这里。",
+    "newMessages": "查看新消息",
+    "retry": "重试",
+    "status": {
+      "sending": "发送中",
+      "sent": "已送达网关",
+      "failed": "发送失败"
+    }
+  },
+  "draft": {
+    "title": "AI 坐席建议",
+    "emptySubtitle": "由 Customer Service 编排知识检索与生成",
+    "groundedSubtitle": "建议已关联知识依据，发送前仍需坐席确认",
+    "generate": "生成建议",
+    "regenerate": "重新生成",
+    "confidence": "置信度 {count}%",
+    "citations": "{count} 条知识引用",
+    "riskNotes": "{count} 项风险提示",
+    "insert": "插入输入框",
+    "adoptAndSend": "采用并发送",
+    "stale": "会话授权版本已变化，这条建议已经过期。请重新生成后再使用。",
+    "risk": {
+      "low": "低风险",
+      "medium": "需复核",
+      "high": "高风险"
+    }
+  },
+  "composer": {
+    "placeholder": "输入回复内容...",
+    "quickReply": "快捷话术",
+    "shortcut": "Enter 发送 · Shift+Enter 换行",
+    "send": "发送",
+    "noConversation": "请先选择一条会话。",
+    "takeoverRequired": "发送消息前需要由你接管当前会话。",
+    "assignedToOther": "当前会话由 {name} 接管，你不能发送消息。",
+    "quickReplies": [
+      "我已收到你的信息，正在为你核实。",
+      "感谢等待，我会在确认后第一时间同步进展。",
+      "为了准确处理，请补充订单号或服务单号。"
+    ]
+  },
+  "context": {
+    "eyebrow": "Customer 360",
+    "title": "客户上下文",
+    "mode": "当前模式",
+    "authorizationVersion": "授权版本",
+    "queue": "所属队列",
+    "tabs": {
+      "profile": "概览",
+      "history": "历史",
+      "audit": "审计"
+    },
+    "summary": "咨询摘要",
+    "riskFlags": "风险提示",
+    "tags": "客户与会话标签",
+    "businessFacts": "相关业务信息",
+    "location": "所在地区",
+    "openKnowledgeBase": "打开 WeKnora 知识库管理",
+    "knowledgeBoundary": "知识维护在 WeKnora 完成；本页只展示 Customer Service 返回的引用。",
+    "noHistory": "暂无历史会话",
+    "noAudit": "暂无审计事件"
+  },
+  "actions": {
+    "takeover": "人工接管",
+    "release": "释放给机器人"
+  },
+  "dialogs": {
+    "dirty": {
+      "title": "放弃未发送的内容？",
+      "description": "切换会话会清空当前输入框，未发送内容无法恢复。",
+      "keepEditing": "继续编辑",
+      "discard": "放弃并切换"
+    },
+    "release": {
+      "title": "释放当前会话？",
+      "description": "释放后会话切回 BOT 模式，当前授权版本将更新，已有 AI 建议会失效。",
+      "cancel": "取消",
+      "confirm": "确认释放"
+    }
+  },
+  "feedback": {
+    "takeoverSuccess": "已接管会话",
+    "releaseSuccess": "会话已释放给机器人",
+    "draftReady": "AI 建议已生成",
+    "draftInserted": "建议已插入输入框，可继续编辑",
+    "messageSent": "消息已提交到 Customer Service 发送链路",
+    "retrySuccess": "失败消息已重试"
+  },
+  "errors": {
+    "authorizationConflict": "授权版本已变化（当前 v{version}），页面已刷新，请确认后重试。",
+    "unknown": "操作失败，请稍后重试。"
+  },
+  "common": {
+    "unknownOperator": "其他坐席"
+  }
+}

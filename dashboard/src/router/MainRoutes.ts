@@ -153,6 +153,12 @@ const MainRoutes = {
       redirect: '/settings#system-config'
     },
     {
+      name: 'CustomerServiceWorkbench',
+      path: '/customer-service/workbench',
+      component: () =>
+        import('@/views/customer-service/OperatorWorkbenchPage.vue')
+    },
+    {
       name: 'SessionManagement',
       path: '/session-management',
       component: () => import('@/views/SessionManagementPage.vue')

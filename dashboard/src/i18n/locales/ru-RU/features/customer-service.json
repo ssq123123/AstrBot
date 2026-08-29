@@ -1,0 +1,141 @@
+{
+  "page": {
+    "eyebrow": "Customer Service / Operator",
+    "title": "Рабочее место оператора",
+    "demoMode": "Демо-данные",
+    "loading": "Подготовка рабочего места",
+    "loadingDescription": "Загрузка профиля оператора, очередей и канала событий.",
+    "loadError": "Не удалось загрузить рабочее место",
+    "retry": "Повторить",
+    "noSelectionTitle": "Выберите диалог",
+    "noSelectionDescription": "Откройте диалог, чтобы увидеть сообщения, подсказки ИИ и контекст клиента.",
+    "backToQueue": "Вернуться к очереди"
+  },
+  "connection": {
+    "connecting": "Подключение",
+    "connected": "Онлайн",
+    "disconnected": "Нет соединения",
+    "disconnectedDescription": "Канал событий отключён. Обновите данные и проверьте состояние перед отправкой.",
+    "reconnect": "Подключиться"
+  },
+  "queue": {
+    "eyebrow": "Live Queues",
+    "title": "Диалоги",
+    "refresh": "Обновить",
+    "searchPlaceholder": "Поиск клиента, сообщения или ID",
+    "filtersLabel": "Фильтры диалогов",
+    "filters": {
+      "all": "Все",
+      "pending": "Ожидают",
+      "unread": "Непрочитанные",
+      "mine": "Мои",
+      "overdue": "Просроченные"
+    },
+    "waitMinutes": "Ожидание {count} мин",
+    "waitHours": "Ожидание {count} ч",
+    "emptyTitle": "Диалоги не найдены",
+    "emptyDescription": "Измените фильтры или обновите очередь."
+  },
+  "modes": {
+    "bot": "BOT",
+    "pendingReview": "ПРОВЕРКА",
+    "human": "HUMAN"
+  },
+  "timeline": {
+    "emptyTitle": "Сообщений пока нет",
+    "emptyDescription": "Новые сообщения появятся здесь.",
+    "newMessages": "Новые сообщения",
+    "retry": "Повторить",
+    "status": {
+      "sending": "Отправка",
+      "sent": "Принято шлюзом",
+      "failed": "Ошибка отправки"
+    }
+  },
+  "draft": {
+    "title": "Подсказка ИИ",
+    "emptySubtitle": "Поиск и генерация выполняются Customer Service",
+    "groundedSubtitle": "Подсказка основана на знаниях и требует проверки",
+    "generate": "Создать",
+    "regenerate": "Создать заново",
+    "confidence": "Уверенность {count}%",
+    "citations": "Источники: {count}",
+    "riskNotes": "Риски: {count}",
+    "insert": "Вставить",
+    "adoptAndSend": "Принять и отправить",
+    "stale": "Версия авторизации изменилась. Создайте подсказку заново.",
+    "risk": {
+      "low": "Низкий риск",
+      "medium": "Проверить",
+      "high": "Высокий риск"
+    }
+  },
+  "composer": {
+    "placeholder": "Введите ответ...",
+    "quickReply": "Быстрые ответы",
+    "shortcut": "Enter — отправить · Shift+Enter — новая строка",
+    "send": "Отправить",
+    "noConversation": "Сначала выберите диалог.",
+    "takeoverRequired": "Примите диалог перед отправкой.",
+    "assignedToOther": "Диалог назначен оператору {name}; отправка заблокирована.",
+    "quickReplies": [
+      "Информация получена, я проверяю детали.",
+      "Спасибо за ожидание. Я сообщу результат после подтверждения.",
+      "Укажите номер заказа или заявки для проверки."
+    ]
+  },
+  "context": {
+    "eyebrow": "Customer 360",
+    "title": "Контекст клиента",
+    "mode": "Режим",
+    "authorizationVersion": "Авторизация",
+    "queue": "Очередь",
+    "tabs": {
+      "profile": "Профиль",
+      "history": "История",
+      "audit": "Аудит"
+    },
+    "summary": "Сводка",
+    "riskFlags": "Риски",
+    "tags": "Теги",
+    "businessFacts": "Данные обращения",
+    "location": "Регион",
+    "openKnowledgeBase": "Открыть базу знаний WeKnora",
+    "knowledgeBoundary": "Знания поддерживаются в WeKnora; здесь показаны только ссылки от Customer Service.",
+    "noHistory": "Истории обращений нет",
+    "noAudit": "Событий аудита нет"
+  },
+  "actions": {
+    "takeover": "Принять",
+    "release": "Вернуть боту"
+  },
+  "dialogs": {
+    "dirty": {
+      "title": "Удалить неотправленный ответ?",
+      "description": "При переключении диалога текст будет удалён без возможности восстановления.",
+      "keepEditing": "Продолжить",
+      "discard": "Удалить и перейти"
+    },
+    "release": {
+      "title": "Вернуть диалог боту?",
+      "description": "Режим станет BOT, версия авторизации изменится, а текущая подсказка устареет.",
+      "cancel": "Отмена",
+      "confirm": "Вернуть"
+    }
+  },
+  "feedback": {
+    "takeoverSuccess": "Диалог принят",
+    "releaseSuccess": "Диалог возвращён боту",
+    "draftReady": "Подсказка ИИ готова",
+    "draftInserted": "Подсказка вставлена и доступна для редактирования",
+    "messageSent": "Сообщение передано через Customer Service",
+    "retrySuccess": "Повторная отправка выполнена"
+  },
+  "errors": {
+    "authorizationConflict": "Авторизация изменилась (текущая v{version}). Данные обновлены; проверьте и повторите.",
+    "unknown": "Операция не выполнена. Повторите попытку."
+  },
+  "common": {
+    "unknownOperator": "другой оператор"
+  }
+}

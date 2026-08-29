@@ -1,0 +1,141 @@
+{
+  "page": {
+    "eyebrow": "Customer Service / Operator",
+    "title": "Service Workbench",
+    "demoMode": "Demo data",
+    "loading": "Preparing the operator workbench",
+    "loadingDescription": "Loading operator identity, queues, and the live event channel.",
+    "loadError": "Unable to load the workbench",
+    "retry": "Reload",
+    "noSelectionTitle": "Select a conversation to begin",
+    "noSelectionDescription": "Open a queue item to review messages, AI guidance, and customer context.",
+    "backToQueue": "Back to queue"
+  },
+  "connection": {
+    "connecting": "Connecting",
+    "connected": "Live",
+    "disconnected": "Disconnected",
+    "disconnectedDescription": "The live event channel is disconnected. Current data remains visible; refresh and verify state before sending.",
+    "reconnect": "Reconnect"
+  },
+  "queue": {
+    "eyebrow": "Live Queues",
+    "title": "Conversations",
+    "refresh": "Refresh queue",
+    "searchPlaceholder": "Search customer, message, or ID",
+    "filtersLabel": "Conversation filters",
+    "filters": {
+      "all": "All",
+      "pending": "Pending",
+      "unread": "Unread",
+      "mine": "Assigned to me",
+      "overdue": "Overdue"
+    },
+    "waitMinutes": "Waiting {count}m",
+    "waitHours": "Waiting {count}h",
+    "emptyTitle": "No conversations match",
+    "emptyDescription": "Adjust the filters or refresh to retrieve the latest state."
+  },
+  "modes": {
+    "bot": "BOT",
+    "pendingReview": "REVIEW",
+    "human": "HUMAN"
+  },
+  "timeline": {
+    "emptyTitle": "No messages yet",
+    "emptyDescription": "New customer and system messages will appear here.",
+    "newMessages": "View new messages",
+    "retry": "Retry",
+    "status": {
+      "sending": "Sending",
+      "sent": "Accepted by gateway",
+      "failed": "Send failed"
+    }
+  },
+  "draft": {
+    "title": "AI operator guidance",
+    "emptySubtitle": "Retrieval and generation are orchestrated by Customer Service",
+    "groundedSubtitle": "Grounded guidance; operator review is still required",
+    "generate": "Generate",
+    "regenerate": "Regenerate",
+    "confidence": "{count}% confidence",
+    "citations": "{count} citations",
+    "riskNotes": "{count} risk notes",
+    "insert": "Insert into composer",
+    "adoptAndSend": "Adopt and send",
+    "stale": "The authorization version changed and this draft is stale. Regenerate before use.",
+    "risk": {
+      "low": "Low risk",
+      "medium": "Review",
+      "high": "High risk"
+    }
+  },
+  "composer": {
+    "placeholder": "Write a reply...",
+    "quickReply": "Quick replies",
+    "shortcut": "Enter to send · Shift+Enter for newline",
+    "send": "Send",
+    "noConversation": "Select a conversation first.",
+    "takeoverRequired": "Take over this conversation before sending.",
+    "assignedToOther": "This conversation is assigned to {name}; sending is locked.",
+    "quickReplies": [
+      "I have your information and I am checking it now.",
+      "Thank you for waiting. I will share an update as soon as it is confirmed.",
+      "Please provide the order or service request number so I can verify it."
+    ]
+  },
+  "context": {
+    "eyebrow": "Customer 360",
+    "title": "Customer context",
+    "mode": "Mode",
+    "authorizationVersion": "Authorization",
+    "queue": "Queue",
+    "tabs": {
+      "profile": "Profile",
+      "history": "History",
+      "audit": "Audit"
+    },
+    "summary": "Current summary",
+    "riskFlags": "Risk flags",
+    "tags": "Customer and conversation tags",
+    "businessFacts": "Business context",
+    "location": "Location",
+    "openKnowledgeBase": "Open WeKnora knowledge management",
+    "knowledgeBoundary": "Knowledge is maintained in WeKnora; this page only shows citations returned by Customer Service.",
+    "noHistory": "No previous conversations",
+    "noAudit": "No audit events"
+  },
+  "actions": {
+    "takeover": "Take over",
+    "release": "Release to bot"
+  },
+  "dialogs": {
+    "dirty": {
+      "title": "Discard the unsent reply?",
+      "description": "Switching conversations clears the composer and the unsent content cannot be recovered.",
+      "keepEditing": "Keep editing",
+      "discard": "Discard and switch"
+    },
+    "release": {
+      "title": "Release this conversation?",
+      "description": "The mode returns to BOT, the authorization version advances, and existing AI guidance becomes stale.",
+      "cancel": "Cancel",
+      "confirm": "Release"
+    }
+  },
+  "feedback": {
+    "takeoverSuccess": "Conversation taken over",
+    "releaseSuccess": "Conversation released to the bot",
+    "draftReady": "AI guidance generated",
+    "draftInserted": "Guidance inserted and ready to edit",
+    "messageSent": "Message submitted through Customer Service",
+    "retrySuccess": "Failed message retried"
+  },
+  "errors": {
+    "authorizationConflict": "Authorization changed (current v{version}). The view was refreshed; verify and retry.",
+    "unknown": "The operation failed. Try again."
+  },
+  "common": {
+    "unknownOperator": "another operator"
+  }
+}

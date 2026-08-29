@@ -1,4 +1,4 @@
-/* Auto-generated MDI subset – 269 icons */
+/* Auto-generated MDI subset – 290 icons */
 /* Do not edit manually. Run: pnpm run subset-icons */
 
 @font-face {
@@ -24,12 +24,28 @@
   content: "\F0004";
 }
 
+.mdi-account-arrow-left-outline::before {
+  content: "\F0B52";
+}
+
+.mdi-account-check-outline::before {
+  content: "\F0BE2";
+}
+
+.mdi-account-clock-outline::before {
+  content: "\F0B57";
+}
+
 .mdi-account-edit::before {
   content: "\F06BC";
 }
 
 .mdi-account-edit-outline::before {
   content: "\F0FFB";
+}
+
+.mdi-account-lock-outline::before {
+  content: "\F115F";
 }
 
 .mdi-account-voice::before {
@@ -62,6 +78,10 @@
 
 .mdi-arrow-down::before {
   content: "\F0045";
+}
+
+.mdi-arrow-down-bold-box-outline::before {
+  content: "\F0730";
 }
 
 .mdi-arrow-down-thin::before {
@@ -102,6 +122,10 @@
 
 .mdi-book-open-page-variant::before {
   content: "\F05DA";
+}
+
+.mdi-book-open-page-variant-outline::before {
+  content: "\F15D6";
 }
 
 .mdi-book-open-variant::before {
@@ -146,6 +170,10 @@
 
 .mdi-calendar-plus::before {
   content: "\F00F3";
+}
+
+.mdi-card-account-details-outline::before {
+  content: "\F0DAB";
 }
 
 .mdi-chat::before {
@@ -246,6 +274,10 @@
 
 .mdi-close-circle-outline::before {
   content: "\F015A";
+}
+
+.mdi-cloud-alert-outline::before {
+  content: "\F1BE0";
 }
 
 .mdi-cloud-upload::before {
@@ -480,6 +512,10 @@
   content: "\F0234";
 }
 
+.mdi-flask-outline::before {
+  content: "\F0096";
+}
+
 .mdi-folder-move::before {
   content: "\F0252";
 }
@@ -540,6 +576,10 @@
   content: "\F1822";
 }
 
+.mdi-headset::before {
+  content: "\F02CE";
+}
+
 .mdi-heart::before {
   content: "\F02D1";
 }
@@ -550,6 +590,10 @@
 
 .mdi-help-circle-outline::before {
   content: "\F0625";
+}
+
+.mdi-history::before {
+  content: "\F02DA";
 }
 
 .mdi-home::before {
@@ -574,6 +618,10 @@
 
 .mdi-import::before {
   content: "\F02FA";
+}
+
+.mdi-inbox-outline::before {
+  content: "\F1274";
 }
 
 .mdi-information::before {
@@ -606,6 +654,10 @@
 
 .mdi-lan-connect::before {
   content: "\F0318";
+}
+
+.mdi-lan-disconnect::before {
+  content: "\F0319";
 }
 
 .mdi-language-markdown::before {
@@ -696,12 +748,28 @@
   content: "\F035F";
 }
 
+.mdi-message-arrow-right-outline::before {
+  content: "\F12F5";
+}
+
+.mdi-message-badge-outline::before {
+  content: "\F1942";
+}
+
 .mdi-message-outline::before {
   content: "\F0365";
 }
 
+.mdi-message-reply-text-outline::before {
+  content: "\F173E";
+}
+
 .mdi-message-text::before {
   content: "\F0369";
+}
+
+.mdi-message-text-clock-outline::before {
+  content: "\F1174";
 }
 
 .mdi-microphone::before {
@@ -896,6 +964,10 @@
   content: "\F046A";
 }
 
+.mdi-send-check-outline::before {
+  content: "\F1162";
+}
+
 .mdi-send-outline::before {
   content: "\F1165";
 }
@@ -910,6 +982,10 @@
 
 .mdi-shape-outline::before {
   content: "\F0832";
+}
+
+.mdi-shield-alert-outline::before {
+  content: "\F0ECD";
 }
 
 .mdi-shield-check::before {
@@ -996,6 +1072,10 @@
   content: "\F021A";
 }
 
+.mdi-text-box-check-outline::before {
+  content: "\F0EA7";
+}
+
 .mdi-text-box-outline::before {
   content: "\F09ED";
 }
@@ -1014,6 +1094,10 @@
 
 .mdi-theme-light-dark::before {
   content: "\F050E";
+}
+
+.mdi-timer-alert-outline::before {
+  content: "\F1ACD";
 }
 
 .mdi-timer-outline::before {

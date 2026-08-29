@@ -12,6 +12,7 @@ import zhCNShared from './locales/zh-CN/core/shared.json';
 import zhCNChat from './locales/zh-CN/features/chat.json';
 import zhCNExtension from './locales/zh-CN/features/extension.json';
 import zhCNConversation from './locales/zh-CN/features/conversation.json';
+import zhCNCustomerService from './locales/zh-CN/features/customer-service.json';
 import zhCNSessionManagement from './locales/zh-CN/features/session-management.json';
 import zhCNToolUse from './locales/zh-CN/features/tool-use.json';
 import zhCNProvider from './locales/zh-CN/features/provider.json';
@@ -53,6 +54,7 @@ import enUSShared from './locales/en-US/core/shared.json';
 import enUSChat from './locales/en-US/features/chat.json';
 import enUSExtension from './locales/en-US/features/extension.json';
 import enUSConversation from './locales/en-US/features/conversation.json';
+import enUSCustomerService from './locales/en-US/features/customer-service.json';
 import enUSSessionManagement from './locales/en-US/features/session-management.json';
 import enUSToolUse from './locales/en-US/features/tool-use.json';
 import enUSProvider from './locales/en-US/features/provider.json';
@@ -94,6 +96,7 @@ import ruRUShared from './locales/ru-RU/core/shared.json';
 import ruRUChat from './locales/ru-RU/features/chat.json';
 import ruRUExtension from './locales/ru-RU/features/extension.json';
 import ruRUConversation from './locales/ru-RU/features/conversation.json';
+import ruRUCustomerService from './locales/ru-RU/features/customer-service.json';
 import ruRUSessionManagement from './locales/ru-RU/features/session-management.json';
 import ruRUToolUse from './locales/ru-RU/features/tool-use.json';
 import ruRUProvider from './locales/ru-RU/features/provider.json';
@@ -139,6 +142,7 @@ export const translations = {
       chat: zhCNChat,
       extension: zhCNExtension,
       conversation: zhCNConversation,
+      'customer-service': zhCNCustomerService,
       'session-management': zhCNSessionManagement,
       tooluse: zhCNToolUse,
       provider: zhCNProvider,
@@ -188,6 +192,7 @@ export const translations = {
       chat: enUSChat,
       extension: enUSExtension,
       conversation: enUSConversation,
+      'customer-service': enUSCustomerService,
       'session-management': enUSSessionManagement,
       tooluse: enUSToolUse,
       provider: enUSProvider,
@@ -237,6 +242,7 @@ export const translations = {
       chat: ruRUChat,
       extension: ruRUExtension,
       conversation: ruRUConversation,
+      'customer-service': ruRUCustomerService,
       'session-management': ruRUSessionManagement,
       tooluse: ruRUToolUse,
       provider: ruRUProvider,
