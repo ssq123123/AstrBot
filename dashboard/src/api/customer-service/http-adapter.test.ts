@@ -135,19 +135,53 @@ describe("HttpOperatorClient", () => {
     expect(mock.history.post).toHaveLength(1);
   });
 
-  it("rejects disabled draft and retry locally with zero HTTP calls", async () => {
+  it("creates and reads the real bounded Draft lifecycle", async () => {
     storage.set(OPERATOR_TOKEN_STORAGE_KEY, "operator-token");
+    const attempt = {
+      attemptId: "attempt-1",
+      state: "IN_FLIGHT",
+      stage: "GENERATION",
+      authorizationVersion: 4,
+      errorCode: null,
+      draft: null,
+    };
+    mock
+      .onPost("/api/operator/v1/conversations/conversation-1/drafts")
+      .reply(202, {
+        attemptId: "attempt-1",
+        state: "PENDING",
+        authorizationVersion: 4,
+      });
+    mock
+      .onGet("/api/operator/v1/conversations/conversation-1/drafts/attempt-1")
+      .reply(200, attempt);
+    mock
+      .onGet("/api/operator/v1/conversations/conversation-1/drafts/latest")
+      .reply(200, attempt);
     const client = new HttpOperatorClient();
 
-    await expect(client.createDraft("conversation-1", 1)).rejects.toMatchObject(
-      {
-        code: "CAPABILITY_DISABLED",
-      },
-    );
+    await expect(
+      client.createDraft(
+        "conversation-1",
+        4,
+        "11111111-1111-4111-8111-111111111111",
+      ),
+    ).resolves.toMatchObject({ attemptId: "attempt-1", state: "PENDING" });
+    await expect(
+      client.getDraftAttempt("conversation-1", "attempt-1"),
+    ).resolves.toEqual(attempt);
+    await expect(
+      client.getLatestDraftAttempt("conversation-1"),
+    ).resolves.toEqual(attempt);
+    expect(JSON.parse(mock.history.post[0].data)).toEqual({
+      authorization_version: 4,
+      client_request_id: "11111111-1111-4111-8111-111111111111",
+    });
+
     await expect(client.retryMessage("message-1")).rejects.toMatchObject({
       code: "CAPABILITY_DISABLED",
     });
-    expect(mock.history.get).toHaveLength(0);
-    expect(mock.history.post).toHaveLength(0);
+    expect(mock.history.get).toHaveLength(2);
+    expect(mock.history.post).toHaveLength(1);
   });
 });

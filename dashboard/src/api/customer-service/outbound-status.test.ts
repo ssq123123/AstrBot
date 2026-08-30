@@ -41,4 +41,29 @@ describe("Operator outbound status copy", () => {
       /客户已收到|客户已读/,
     );
   });
+
+  it("defines finite Draft lifecycle and risk copy without confidence", () => {
+    const riskCodes = [
+      "NO_KNOWLEDGE_SUPPORT",
+      "KNOWLEDGE_COVERAGE_PARTIAL",
+      "KNOWLEDGE_RESULTS_TRUNCATED",
+      "CONFLICTING_KNOWLEDGE",
+      "POLICY_UNCERTAIN",
+      "SENSITIVE_PROMISE",
+      "CUSTOMER_IDENTITY_UNVERIFIED",
+      "GENERATION_OUTPUT_INVALID",
+    ];
+    for (const locale of [zhCN, enUS, ruRU]) {
+      expect(locale.draft).not.toHaveProperty("confidence");
+      expect(locale.draft.states.retrieving).toBeTruthy();
+      expect(locale.draft.states.generating).toBeTruthy();
+      expect(locale.draft.states.unknown).toBeTruthy();
+      expect(locale.draft.states.stale).toBeTruthy();
+      for (const code of riskCodes) {
+        expect(
+          (locale.draft.riskCodes as Record<string, string>)[code],
+        ).toBeTruthy();
+      }
+    }
+  });
 });
