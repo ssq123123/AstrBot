@@ -85,6 +85,7 @@ dev = [
 
 [project.scripts]
 astrbot = "astrbot.cli.__main__:cli"
+astrbot-customer-service-generation = "astrbot.core.customer_service_generation:main"
 
 [project.urls]
 Repository = "https://github.com/AstrBotDevs/AstrBot"
