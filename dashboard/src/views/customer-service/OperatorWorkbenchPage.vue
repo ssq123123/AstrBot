@@ -25,6 +25,7 @@ const {
   messagesHaveMore,
   messagesLoading,
   draft,
+  draftAttempt,
   filter,
   search,
   loading,
@@ -39,7 +40,9 @@ const {
   canTakeover,
   canRelease,
   canSend,
+  canEditComposer,
   canGenerateDraft,
+  canInsertDraft,
   canRetry,
   draftIsStale,
   hasCapability,
@@ -110,6 +113,28 @@ function showFeedback(
 
 async function handleActionError(error: unknown) {
   if (error instanceof OperatorApiError) {
+    if (error.code === "GENERATION_RESPONSE_UNCERTAIN") {
+      showFeedback(tm("draft.unknown"), "error");
+      return;
+    }
+    if (
+      error.code === "DRAFT_CONTEXT_STALE" ||
+      error.code === "DRAFT_DEADLINE_EXCEEDED"
+    ) {
+      showFeedback(tm("draft.stale"), "error");
+      return;
+    }
+    if (
+      error.code.startsWith("RETRIEVAL_") ||
+      error.code.startsWith("KNOWLEDGE_")
+    ) {
+      showFeedback(tm("draft.retrievalFailed"), "error");
+      return;
+    }
+    if (error.code.startsWith("GENERATION_")) {
+      showFeedback(tm("draft.generationFailed"), "error");
+      return;
+    }
     if (error.code === "UNCERTAIN_SEND_AUTHORIZATION_CONFLICT") {
       await workbench.refreshSelectedConversation(true);
       showFeedback(tm("errors.uncertainAuthorizationConflict"), "error");
@@ -237,7 +262,7 @@ function insertDraft() {
     return;
   }
   composer.value = currentDraft.content;
-  insertedDraftId.value = currentDraft.id;
+  insertedDraftId.value = currentDraft.draftId;
   showFeedback(tm("feedback.draftInserted"), "info");
 }
 
@@ -262,7 +287,7 @@ async function adoptAndSend() {
     return;
   }
   composer.value = currentDraft.content;
-  insertedDraftId.value = currentDraft.id;
+  insertedDraftId.value = currentDraft.draftId;
   await sendComposer();
 }
 
@@ -502,10 +527,12 @@ onBeforeUnmount(() => {
 
           <AiDraftPanel
             :draft="draft"
+            :attempt="draftAttempt"
             :loading="busyAction === 'draft'"
             :stale="draftIsStale"
             :can-generate="canGenerateDraft"
-            :can-use="canSend"
+            :can-insert="canInsertDraft"
+            :can-send="canSend"
             :enabled="hasCapability('draft.generate')"
             @generate="generateDraft"
             @insert="insertDraft"
@@ -514,7 +541,8 @@ onBeforeUnmount(() => {
 
           <OperatorComposer
             v-model="composer"
-            :disabled="!canSend"
+            :disabled="!canEditComposer"
+            :send-enabled="canSend"
             :disabled-reason="composerDisabledReason"
             :sending="busyAction === 'send'"
             @send="sendComposer"

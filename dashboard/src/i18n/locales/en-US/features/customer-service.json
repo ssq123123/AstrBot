@@ -64,12 +64,40 @@
     "groundedSubtitle": "Grounded guidance; operator review is still required",
     "generate": "Generate",
     "regenerate": "Regenerate",
-    "confidence": "{count}% confidence",
     "citations": "{count} citations",
     "riskNotes": "{count} risk notes",
+    "citationMeta": "Rank {rank} · relevance {score}",
     "insert": "Insert into composer",
     "adoptAndSend": "Adopt and send",
     "stale": "The authorization version changed and this draft is stale. Regenerate before use.",
+    "unknown": "The generation result is unknown. The old attempt will not call the model again; explicitly regenerate to create a new attempt.",
+    "retrievalFailed": "Knowledge retrieval failed, so no usable guidance was created.",
+    "generationFailed": "Generation failed, so no usable guidance was created.",
+    "states": {
+      "idle": "Retrieval and generation are orchestrated by Customer Service",
+      "retrieving": "Retrieving knowledge",
+      "generating": "Generating guidance",
+      "ready": "Guidance ready",
+      "retrievalFailed": "Knowledge retrieval failed",
+      "generationFailed": "Generation failed",
+      "unknown": "Generation result unknown",
+      "stale": "Guidance stale"
+    },
+    "grounding": {
+      "grounded": "Grounded",
+      "partial": "Partially grounded",
+      "ungrounded": "Ungrounded"
+    },
+    "riskCodes": {
+      "NO_KNOWLEDGE_SUPPORT": "No knowledge support",
+      "KNOWLEDGE_COVERAGE_PARTIAL": "Knowledge coverage is partial",
+      "KNOWLEDGE_RESULTS_TRUNCATED": "Knowledge results were truncated",
+      "CONFLICTING_KNOWLEDGE": "Knowledge sources conflict",
+      "POLICY_UNCERTAIN": "Policy applicability is uncertain",
+      "SENSITIVE_PROMISE": "Potential sensitive promise",
+      "CUSTOMER_IDENTITY_UNVERIFIED": "Customer identity is unverified",
+      "GENERATION_OUTPUT_INVALID": "Generation output is invalid"
+    },
     "risk": {
       "low": "Low risk",
       "medium": "Review",

@@ -8,6 +8,7 @@ import {
   type ConversationFilter,
   type ConversationMessage,
   type ConversationSummary,
+  type DraftAttempt,
   type OperatorCapability,
   type OperatorEvent,
   type OperatorIdentity,
@@ -31,6 +32,8 @@ const CLIENT_REQUEST_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CONTENT_DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 const DEFINITIVE_SEND_FAILURE_STATUSES = new Set([400, 401, 403, 409, 422]);
+const DRAFT_POLL_INTERVAL_MS = 1_000;
+const DRAFT_POLL_TIMEOUT_MS = 60_000;
 
 interface PendingSendRequest {
   schemaVersion: 1;
@@ -153,6 +156,24 @@ function isDefinitiveSendFailure(error: unknown) {
   );
 }
 
+function waitForDraftPoll(milliseconds: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Request aborted", "AbortError"));
+      return;
+    }
+    const timer = window.setTimeout(resolve, milliseconds);
+    signal.addEventListener(
+      "abort",
+      () => {
+        window.clearTimeout(timer);
+        reject(new DOMException("Request aborted", "AbortError"));
+      },
+      { once: true },
+    );
+  });
+}
+
 export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   const client = clientOverride || getOperatorClient();
   const operator = ref<OperatorIdentity | null>(null);
@@ -166,6 +187,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   const messageNextCursor = ref<string | null>(null);
   const messagesHaveMore = ref(false);
   const draft = ref<AiDraft | null>(null);
+  const draftAttempt = ref<DraftAttempt | null>(null);
   const filter = ref<ConversationFilter>("all");
   const search = ref("");
   const loading = ref(true);
@@ -180,8 +202,10 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   let listController: AbortController | null = null;
   let detailController: AbortController | null = null;
   let messageController: AbortController | null = null;
+  let draftController: AbortController | null = null;
   let listSequence = 0;
   let detailSequence = 0;
+  let draftSequence = 0;
   let eventRefreshTimer: number | null = null;
   let eventRefreshRunning = false;
   let pendingSendRequest = restorePendingSendRequest();
@@ -222,19 +246,142 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
       isMine.value &&
       !busyAction.value,
   );
+  const canEditComposer = computed(
+    () =>
+      selectedConversation.value?.mode === "HUMAN" &&
+      isMine.value &&
+      !busyAction.value,
+  );
   const canGenerateDraft = computed(
     () =>
       hasCapability("draft.generate") &&
-      Boolean(selectedConversation.value) &&
+      selectedConversation.value?.mode === "HUMAN" &&
+      isMine.value &&
       !busyAction.value,
   );
   const canRetry = computed(() => hasCapability("message.retry"));
+  const canInsertDraft = computed(
+    () =>
+      hasCapability("draft.generate") &&
+      selectedConversation.value?.mode === "HUMAN" &&
+      isMine.value &&
+      !busyAction.value,
+  );
   const draftIsStale = computed(
     () =>
-      Boolean(draft.value) &&
-      draft.value?.authorizationVersion !==
-        selectedConversation.value?.authorizationVersion,
+      draftAttempt.value?.state === "STALE" ||
+      (Boolean(draft.value) &&
+        draft.value?.authorizationVersion !==
+          selectedConversation.value?.authorizationVersion),
   );
+
+  function applyDraftAttempt(attempt: DraftAttempt) {
+    draftAttempt.value = attempt;
+    draft.value = attempt.draft;
+  }
+
+  async function pollDraftAttempt(
+    conversationId: string,
+    attemptId: string,
+    controller: AbortController,
+    sequence: number,
+    raiseOnTerminal: boolean,
+  ) {
+    const deadline = Date.now() + DRAFT_POLL_TIMEOUT_MS;
+    while (!controller.signal.aborted && Date.now() < deadline) {
+      const attempt = await client.getDraftAttempt(
+        conversationId,
+        attemptId,
+        controller.signal,
+      );
+      if (
+        sequence !== draftSequence ||
+        selectedConversationId.value !== conversationId
+      ) {
+        return null;
+      }
+      applyDraftAttempt(attempt);
+      if (attempt.state === "READY" && attempt.draft) {
+        return attempt.draft;
+      }
+      if (["FAILED", "UNKNOWN", "STALE"].includes(attempt.state)) {
+        if (raiseOnTerminal) {
+          throw new OperatorApiError(
+            attempt.errorCode || `DRAFT_${attempt.state}`,
+            attempt.errorCode || `DRAFT_${attempt.state}`,
+            409,
+          );
+        }
+        return null;
+      }
+      await waitForDraftPoll(DRAFT_POLL_INTERVAL_MS, controller.signal);
+    }
+    if (!controller.signal.aborted && raiseOnTerminal) {
+      throw new OperatorApiError(
+        "Draft polling reached its bounded deadline",
+        "DRAFT_POLL_TIMEOUT",
+        504,
+        undefined,
+        false,
+      );
+    }
+    return null;
+  }
+
+  async function restoreLatestDraftAttempt(
+    conversationId: string,
+    detailRequestSequence: number,
+  ) {
+    if (!hasCapability("draft.generate") || !detailController) {
+      return;
+    }
+    let attempt: DraftAttempt;
+    try {
+      attempt = await client.getLatestDraftAttempt(
+        conversationId,
+        detailController.signal,
+      );
+    } catch (error) {
+      if (
+        error instanceof OperatorApiError &&
+        error.code === "DRAFT_ATTEMPT_NOT_FOUND"
+      ) {
+        return;
+      }
+      throw error;
+    }
+    if (
+      detailRequestSequence !== detailSequence ||
+      selectedConversationId.value !== conversationId
+    ) {
+      return;
+    }
+    applyDraftAttempt(attempt);
+    if (["PENDING", "CLAIMED", "IN_FLIGHT"].includes(attempt.state)) {
+      draftController?.abort();
+      const controller = new AbortController();
+      draftController = controller;
+      const sequence = ++draftSequence;
+      busyAction.value = "draft";
+      void pollDraftAttempt(
+        conversationId,
+        attempt.attemptId,
+        controller,
+        sequence,
+        false,
+      )
+        .catch((error) => {
+          if (!isAborted(error)) {
+            console.error("Failed to restore Draft attempt:", error);
+          }
+        })
+        .finally(() => {
+          if (sequence === draftSequence && busyAction.value === "draft") {
+            busyAction.value = null;
+          }
+        });
+    }
+  }
 
   function applyDetail(conversation: ConversationDetail) {
     if (selectedConversationId.value === conversation.id) {
@@ -351,11 +498,14 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
     const sequence = ++detailSequence;
     detailController?.abort();
     messageController?.abort();
+    draftController?.abort();
+    draftSequence += 1;
     detailController = new AbortController();
     selectedConversationId.value = conversationId;
     selectedConversation.value = null;
     messages.value = [];
     draft.value = null;
+    draftAttempt.value = null;
     detailLoading.value = true;
     try {
       const [conversation, messagePage] = await Promise.all([
@@ -385,6 +535,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
           applyDetail(readConversation);
         }
       }
+      await restoreLatestDraftAttempt(conversationId, sequence);
     } catch (error) {
       if (!isAborted(error) && sequence === detailSequence) {
         throw error;
@@ -522,15 +673,45 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
     if (!conversation || !hasCapability("draft.generate")) {
       return;
     }
+    draftController?.abort();
+    const controller = new AbortController();
+    draftController = controller;
+    const sequence = ++draftSequence;
     busyAction.value = "draft";
+    draft.value = null;
+    draftAttempt.value = null;
     try {
-      draft.value = await client.createDraft(
+      const accepted = await client.createDraft(
         conversation.id,
         conversation.authorizationVersion,
+        crypto.randomUUID(),
+        controller.signal,
       );
-      return draft.value;
+      if (
+        sequence !== draftSequence ||
+        selectedConversationId.value !== conversation.id
+      ) {
+        return null;
+      }
+      draftAttempt.value = {
+        attemptId: accepted.attemptId,
+        state: accepted.state,
+        stage: "RETRIEVAL",
+        authorizationVersion: accepted.authorizationVersion,
+        errorCode: null,
+        draft: null,
+      };
+      return await pollDraftAttempt(
+        conversation.id,
+        accepted.attemptId,
+        controller,
+        sequence,
+        true,
+      );
     } finally {
-      busyAction.value = null;
+      if (sequence === draftSequence) {
+        busyAction.value = null;
+      }
     }
   }
 
@@ -575,6 +756,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
       pendingSendRequest = null;
       removeStoredPendingSendRequest();
       draft.value = null;
+      draftAttempt.value = null;
       const existing = messages.value.findIndex(
         (message) => message.id === result.message.id,
       );
@@ -712,6 +894,8 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
     listController?.abort();
     detailController?.abort();
     messageController?.abort();
+    draftController?.abort();
+    draftSequence += 1;
     if (eventRefreshTimer !== null) {
       window.clearTimeout(eventRefreshTimer);
       eventRefreshTimer = null;
@@ -729,6 +913,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
     messages,
     messagesHaveMore,
     draft,
+    draftAttempt,
     filter,
     search,
     loading,
@@ -744,7 +929,9 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
     canTakeover,
     canRelease,
     canSend,
+    canEditComposer,
     canGenerateDraft,
+    canInsertDraft,
     canRetry,
     draftIsStale,
     hasCapability,
