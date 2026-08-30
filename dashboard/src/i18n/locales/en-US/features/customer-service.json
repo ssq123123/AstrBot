@@ -51,7 +51,7 @@
     "status": {
       "queued": "Waiting to submit",
       "sending": "Submitting",
-      "accepted": "Accepted by Gateway / Hook",
+      "accepted": "Accepted by Gateway; waiting for WeChat client submission",
       "sent": "Submitted to the WeChat client; no delivery receipt",
       "failed": "Send failed",
       "unknown": "Send outcome unknown. Do not send again",
@@ -144,6 +144,7 @@
   },
   "errors": {
     "authorizationConflict": "The customer sent new content or the conversation changed (current v{version}). Your draft was kept; review it before sending again.",
+    "uncertainAuthorizationConflict": "The previous submission was not confirmed and the conversation has changed. Review it before sending again.",
     "unknown": "The operation failed. Try again."
   },
   "common": {

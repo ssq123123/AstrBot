@@ -110,6 +110,11 @@ function showFeedback(
 
 async function handleActionError(error: unknown) {
   if (error instanceof OperatorApiError) {
+    if (error.code === "UNCERTAIN_SEND_AUTHORIZATION_CONFLICT") {
+      await workbench.refreshSelectedConversation(true);
+      showFeedback(tm("errors.uncertainAuthorizationConflict"), "error");
+      return;
+    }
     if (error.code === "AUTHORIZATION_VERSION_CONFLICT") {
       await workbench.refreshSelectedConversation(true);
       showFeedback(

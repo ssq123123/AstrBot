@@ -51,7 +51,7 @@
     "status": {
       "queued": "等待提交",
       "sending": "正在提交",
-      "accepted": "Gateway / Hook 已受理",
+      "accepted": "Gateway 已接收，等待微信客户端提交",
       "sent": "已提交至微信客户端，无送达回执",
       "failed": "发送失败",
       "unknown": "发送结果未知，禁止重复发送",
@@ -144,6 +144,7 @@
   },
   "errors": {
     "authorizationConflict": "客户刚刚发送了新内容或会话状态已变化（当前 v{version}）。输入内容已保留，请重新确认后发送。",
+    "uncertainAuthorizationConflict": "上次提交未确认，当前会话已变化，请重新确认后发送",
     "unknown": "操作失败，请稍后重试。"
   },
   "common": {

@@ -23,6 +23,136 @@ function isAborted(error: unknown) {
   );
 }
 
+export const PENDING_SEND_STORAGE_KEY =
+  "customer-service-operator-pending-send-v1";
+const PENDING_SEND_TTL_MS = 30 * 60 * 1000;
+const PENDING_SEND_MAX_STORAGE_LENGTH = 1024;
+const CLIENT_REQUEST_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const CONTENT_DIGEST_PATTERN = /^[0-9a-f]{64}$/;
+const DEFINITIVE_SEND_FAILURE_STATUSES = new Set([400, 401, 403, 409, 422]);
+
+interface PendingSendRequest {
+  schemaVersion: 1;
+  conversationId: string;
+  clientRequestId: string;
+  originalAuthorizationVersion: number;
+  contentDigest: string;
+  state: "uncertain";
+  createdAt: number;
+}
+
+function pendingSendStorage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.sessionStorage || null;
+  } catch {
+    return null;
+  }
+}
+
+function removeStoredPendingSendRequest() {
+  try {
+    pendingSendStorage()?.removeItem(PENDING_SEND_STORAGE_KEY);
+  } catch {
+    // sessionStorage can be unavailable under restrictive browser policies.
+  }
+}
+
+function isBoundedCoordinate(value: unknown, maximumLength: number) {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= maximumLength &&
+    !/[\u0000-\u001f\u007f]/.test(value)
+  );
+}
+
+function isPendingSendRequest(
+  value: unknown,
+  now: number,
+): value is PendingSendRequest {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const candidate = value as Partial<PendingSendRequest>;
+  return (
+    Object.keys(candidate).length === 7 &&
+    candidate.schemaVersion === 1 &&
+    isBoundedCoordinate(candidate.conversationId, 128) &&
+    typeof candidate.clientRequestId === "string" &&
+    CLIENT_REQUEST_ID_PATTERN.test(candidate.clientRequestId) &&
+    Number.isSafeInteger(candidate.originalAuthorizationVersion) &&
+    Number(candidate.originalAuthorizationVersion) >= 1 &&
+    typeof candidate.contentDigest === "string" &&
+    CONTENT_DIGEST_PATTERN.test(candidate.contentDigest) &&
+    candidate.state === "uncertain" &&
+    Number.isSafeInteger(candidate.createdAt) &&
+    Number(candidate.createdAt) <= now + 60_000 &&
+    now - Number(candidate.createdAt) <= PENDING_SEND_TTL_MS
+  );
+}
+
+function restorePendingSendRequest(): PendingSendRequest | null {
+  const storage = pendingSendStorage();
+  if (!storage) {
+    return null;
+  }
+  try {
+    const raw = storage.getItem(PENDING_SEND_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    if (raw.length > PENDING_SEND_MAX_STORAGE_LENGTH) {
+      removeStoredPendingSendRequest();
+      return null;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPendingSendRequest(parsed, Date.now())) {
+      removeStoredPendingSendRequest();
+      return null;
+    }
+    return parsed;
+  } catch {
+    removeStoredPendingSendRequest();
+    return null;
+  }
+}
+
+function storePendingSendRequest(pending: PendingSendRequest) {
+  const raw = JSON.stringify(pending);
+  if (raw.length > PENDING_SEND_MAX_STORAGE_LENGTH) {
+    return;
+  }
+  const storage = pendingSendStorage();
+  if (!storage) {
+    return;
+  }
+  try {
+    storage.removeItem(PENDING_SEND_STORAGE_KEY);
+    storage.setItem(PENDING_SEND_STORAGE_KEY, raw);
+  } catch {
+    // The in-memory pending identity remains authoritative for this page.
+  }
+}
+
+async function sha256ContentDigest(content: string) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(content),
+  );
+  return Array.from(new Uint8Array(digest), (value) =>
+    value.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+function isDefinitiveSendFailure(error: unknown) {
+  return (
+    error instanceof OperatorApiError &&
+    error.responseReceived &&
+    DEFINITIVE_SEND_FAILURE_STATUSES.has(error.status)
+  );
+}
+
 export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   const client = clientOverride || getOperatorClient();
   const operator = ref<OperatorIdentity | null>(null);
@@ -54,12 +184,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   let detailSequence = 0;
   let eventRefreshTimer: number | null = null;
   let eventRefreshRunning = false;
-  let pendingSendRequest: {
-    conversationId: string;
-    content: string;
-    authorizationVersion: number;
-    clientRequestId: string;
-  } | null = null;
+  let pendingSendRequest = restorePendingSendRequest();
   const pendingEventConversations = new Set<string>();
 
   const isDemo = computed(() => client.mode === "demo");
@@ -411,33 +536,44 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
 
   async function sendMessage(content: string, draftId?: string) {
     const conversation = selectedConversation.value;
-    if (!conversation || !hasCapability("message.send")) {
+    if (!conversation || !hasCapability("message.send") || busyAction.value) {
       return;
     }
-    const authorizationVersion = conversation.authorizationVersion;
-    if (
-      !pendingSendRequest ||
-      pendingSendRequest.conversationId !== conversation.id ||
-      pendingSendRequest.content !== content ||
-      pendingSendRequest.authorizationVersion !== authorizationVersion
-    ) {
-      pendingSendRequest = {
-        conversationId: conversation.id,
-        content,
-        authorizationVersion,
-        clientRequestId: crypto.randomUUID(),
-      };
-    }
+    const originalAuthorizationVersion = conversation.authorizationVersion;
+    let reusedPending = false;
     busyAction.value = "send";
     try {
+      const contentDigest = await sha256ContentDigest(content);
+      reusedPending = Boolean(
+        pendingSendRequest &&
+          pendingSendRequest.conversationId === conversation.id &&
+          pendingSendRequest.contentDigest === contentDigest,
+      );
+      if (!reusedPending) {
+        pendingSendRequest = {
+          schemaVersion: 1,
+          conversationId: conversation.id,
+          clientRequestId: crypto.randomUUID(),
+          originalAuthorizationVersion,
+          contentDigest,
+          state: "uncertain",
+          createdAt: Date.now(),
+        };
+        storePendingSendRequest(pendingSendRequest);
+      }
+      const request = pendingSendRequest;
+      if (!request) {
+        throw new Error("Pending send identity is unavailable");
+      }
       const result = await client.sendMessage(
         conversation.id,
         content,
-        authorizationVersion,
-        pendingSendRequest.clientRequestId,
+        request.originalAuthorizationVersion,
+        request.clientRequestId,
         draftId,
       );
       pendingSendRequest = null;
+      removeStoredPendingSendRequest();
       draft.value = null;
       const existing = messages.value.findIndex(
         (message) => message.id === result.message.id,
@@ -461,11 +597,22 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
       ]);
       return result;
     } catch (error) {
-      if (
-        error instanceof OperatorApiError &&
-        error.code === "IDEMPOTENCY_CONFLICT"
-      ) {
+      if (isDefinitiveSendFailure(error)) {
         pendingSendRequest = null;
+        removeStoredPendingSendRequest();
+      }
+      if (
+        reusedPending &&
+        error instanceof OperatorApiError &&
+        error.code === "AUTHORIZATION_VERSION_CONFLICT"
+      ) {
+        throw new OperatorApiError(
+          error.message,
+          "UNCERTAIN_SEND_AUTHORIZATION_CONFLICT",
+          error.status,
+          error.currentAuthorizationVersion,
+          true,
+        );
       }
       throw error;
     } finally {
@@ -570,7 +717,6 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
       eventRefreshTimer = null;
     }
     pendingEventConversations.clear();
-    pendingSendRequest = null;
   }
 
   return {
