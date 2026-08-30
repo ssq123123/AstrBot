@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from astrbot.core.provider.manager import ProviderManager
 
 GENERATION_PATH = "/internal/customer-service/v1/generate-draft"
+GENERATION_READY_PATH = "/internal/customer-service/v1/generation-ready"
 GENERATION_IDENTITY = "customer-service"
 GENERATION_AUDIENCE = "astrbot-generation-worker"
 GENERATION_SCOPE = "customer-service.generate-draft"
@@ -301,10 +302,60 @@ def create_generation_app(
         openapi_url=None,
         lifespan=lifespan,
     )
+    app.state.generation_mcp_enabled = False
 
     @app.get("/internal/health/live", include_in_schema=False)
     async def liveness() -> JSONResponse:
         return JSONResponse({"status": "ok"})
+
+    @app.get(GENERATION_READY_PATH, include_in_schema=False)
+    async def generation_readiness(request: Request) -> JSONResponse:
+        if not _authenticate(request, settings):
+            return _error("AUTH_INVALID", 401)
+        try:
+            token = settings.token.get_secret_value()
+            ip_address(settings.bind_host)
+        except (AttributeError, ValueError):
+            return _error("GENERATION_CONFIGURATION_INVALID", 503)
+        if (
+            _TOKEN_PATTERN.fullmatch(token) is None
+            or _VISIBLE_ID_PATTERN.fullmatch(settings.provider_id) is None
+            or not 1 <= settings.bind_port <= 65_535
+            or request.app.state.generation_mcp_enabled is not False
+        ):
+            return _error("GENERATION_CONFIGURATION_INVALID", 503)
+        manager = getattr(request.app.state, "provider_manager", None)
+        if manager is None:
+            return _error("GENERATION_PROVIDER_MANAGER_NOT_READY", 503)
+        try:
+            resolved = await manager.get_provider_by_id(settings.provider_id)
+        except Exception:
+            return _error("GENERATION_PROVIDER_MANAGER_NOT_READY", 503)
+        if not isinstance(resolved, Provider):
+            return _error("GENERATION_PROVIDER_NOT_CONFIGURED", 422)
+        provider_type = resolved.provider_config.get("type")
+        if (
+            not isinstance(resolved, ProviderOpenAIOfficial)
+            or provider_type != "openai_chat_completion"
+        ):
+            return _error("GENERATION_BUDGET_UNENFORCEABLE", 422)
+        model_name = resolved.get_model()
+        if (
+            not isinstance(model_name, str)
+            or not model_name
+            or len(model_name) > 256
+            or re.search(r"[\x00-\x1f\x7f]", model_name) is not None
+        ):
+            return _error("GENERATION_MODEL_NOT_CONFIGURED", 422)
+        return JSONResponse(
+            {
+                "status": "ready",
+                "providerId": settings.provider_id,
+                "providerType": provider_type,
+                "modelName": model_name,
+                "maximumOutputTokensEnforceable": True,
+            }
+        )
 
     @app.post(GENERATION_PATH, include_in_schema=False)
     async def generate_draft(request: Request) -> JSONResponse:

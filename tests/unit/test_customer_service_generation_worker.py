@@ -12,6 +12,7 @@ from astrbot.core.customer_service_generation import (
     GENERATION_AUDIENCE,
     GENERATION_IDENTITY,
     GENERATION_PATH,
+    GENERATION_READY_PATH,
     GENERATION_SCOPE,
     GenerationWorkerSettings,
     create_generation_app,
@@ -116,6 +117,90 @@ def _completion(
         usage=TokenUsage(input_other=10, input_cached=2, output=5),
         **kwargs,
     )
+
+
+def test_authenticated_readiness_is_bounded_and_never_calls_provider() -> None:
+    provider = FakeProvider(_completion())
+    manager = FakeProviderManager(provider)
+    app = create_generation_app(_settings(), manager)  # type: ignore[arg-type]
+
+    with TestClient(app) as client:
+        unauthenticated = client.get(GENERATION_READY_PATH)
+        response = client.get(GENERATION_READY_PATH, headers=_headers())
+
+    assert unauthenticated.status_code == 401
+    assert unauthenticated.json() == {"code": "AUTH_INVALID"}
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ready",
+        "providerId": "provider-exact",
+        "providerType": "openai_chat_completion",
+        "modelName": "model-exact",
+        "maximumOutputTokensEnforceable": True,
+    }
+    assert manager.requested_ids == ["provider-exact"]
+    assert provider.calls == []
+    assert "T" * 43 not in response.text
+    assert "api_key" not in response.text.casefold()
+    assert "base_url" not in response.text.casefold()
+
+
+def test_readiness_fails_closed_for_missing_or_unverified_provider() -> None:
+    missing_manager = FakeProviderManager(None)
+    missing_app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), missing_manager
+    )
+    unverified_provider = FakeProvider(_completion())
+    unverified_provider.provider_config["type"] = "unknown_chat_completion"
+    unverified_app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), FakeProviderManager(unverified_provider)
+    )
+
+    with TestClient(missing_app) as client:
+        missing = client.get(GENERATION_READY_PATH, headers=_headers())
+    with TestClient(unverified_app) as client:
+        unverified = client.get(GENERATION_READY_PATH, headers=_headers())
+
+    assert missing.status_code == 422
+    assert missing.json() == {"code": "GENERATION_PROVIDER_NOT_CONFIGURED"}
+    assert unverified.status_code == 422
+    assert unverified.json() == {"code": "GENERATION_BUDGET_UNENFORCEABLE"}
+    assert unverified_provider.calls == []
+
+
+def test_readiness_fails_closed_for_model_mcp_or_process_configuration() -> None:
+    model_provider = FakeProvider(_completion())
+    model_provider.set_model("")
+    model_app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), FakeProviderManager(model_provider)
+    )
+    mcp_provider = FakeProvider(_completion())
+    mcp_app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), FakeProviderManager(mcp_provider)
+    )
+    mcp_app.state.generation_mcp_enabled = True
+    invalid_settings = GenerationWorkerSettings(
+        token=SecretStr("T" * 43), provider_id=""
+    )
+    invalid_app = create_generation_app(  # type: ignore[arg-type]
+        invalid_settings, FakeProviderManager(FakeProvider(_completion()))
+    )
+
+    with TestClient(model_app) as client:
+        model = client.get(GENERATION_READY_PATH, headers=_headers())
+    with TestClient(mcp_app) as client:
+        mcp = client.get(GENERATION_READY_PATH, headers=_headers())
+    with TestClient(invalid_app) as client:
+        invalid = client.get(GENERATION_READY_PATH, headers=_headers())
+
+    assert model.status_code == 422
+    assert model.json() == {"code": "GENERATION_MODEL_NOT_CONFIGURED"}
+    assert mcp.status_code == 503
+    assert mcp.json() == {"code": "GENERATION_CONFIGURATION_INVALID"}
+    assert invalid.status_code == 503
+    assert invalid.json() == {"code": "GENERATION_CONFIGURATION_INVALID"}
+    assert model_provider.calls == []
+    assert mcp_provider.calls == []
 
 
 def test_exact_provider_and_side_effect_free_call_contract() -> None:
