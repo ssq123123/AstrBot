@@ -324,6 +324,8 @@ export class DemoOperatorClient implements OperatorClient {
       citations: [
         {
           refId: "ref-1",
+          bindingId: "binding-after-sales",
+          bindingVersion: 1,
           knowledgeBaseId: "kb-after-sales",
           knowledgeId: "knowledge-refund-policy",
           chunkId: "chunk-refund-policy-1",

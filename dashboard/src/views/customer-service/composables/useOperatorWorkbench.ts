@@ -41,6 +41,7 @@ interface PendingSendRequest {
   clientRequestId: string;
   originalAuthorizationVersion: number;
   contentDigest: string;
+  sourceDraftId?: string | null;
   state: "uncertain";
   createdAt: number;
 }
@@ -78,8 +79,9 @@ function isPendingSendRequest(
     return false;
   }
   const candidate = value as Partial<PendingSendRequest>;
+  const keys = Object.keys(candidate);
   return (
-    Object.keys(candidate).length === 7 &&
+    (keys.length === 7 || keys.length === 8) &&
     candidate.schemaVersion === 1 &&
     isBoundedCoordinate(candidate.conversationId, 128) &&
     typeof candidate.clientRequestId === "string" &&
@@ -88,6 +90,10 @@ function isPendingSendRequest(
     Number(candidate.originalAuthorizationVersion) >= 1 &&
     typeof candidate.contentDigest === "string" &&
     CONTENT_DIGEST_PATTERN.test(candidate.contentDigest) &&
+    (candidate.sourceDraftId === undefined ||
+      candidate.sourceDraftId === null ||
+      (isBoundedCoordinate(candidate.sourceDraftId, 36) &&
+        CLIENT_REQUEST_ID_PATTERN.test(candidate.sourceDraftId))) &&
     candidate.state === "uncertain" &&
     Number.isSafeInteger(candidate.createdAt) &&
     Number(candidate.createdAt) <= now + 60_000 &&
@@ -720,6 +726,18 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
     if (!conversation || !hasCapability("message.send") || busyAction.value) {
       return;
     }
+    if (
+      draftId &&
+      (!draft.value || draft.value.draftId !== draftId || draftIsStale.value)
+    ) {
+      throw new OperatorApiError(
+        "The inserted Draft is stale",
+        "SOURCE_DRAFT_STALE_LOCAL",
+        409,
+        conversation.authorizationVersion,
+        true,
+      );
+    }
     const originalAuthorizationVersion = conversation.authorizationVersion;
     let reusedPending = false;
     busyAction.value = "send";
@@ -728,7 +746,8 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
       reusedPending = Boolean(
         pendingSendRequest &&
           pendingSendRequest.conversationId === conversation.id &&
-          pendingSendRequest.contentDigest === contentDigest,
+          pendingSendRequest.contentDigest === contentDigest &&
+          (pendingSendRequest.sourceDraftId ?? undefined) === draftId,
       );
       if (!reusedPending) {
         pendingSendRequest = {
@@ -737,6 +756,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
           clientRequestId: crypto.randomUUID(),
           originalAuthorizationVersion,
           contentDigest,
+          sourceDraftId: draftId ?? null,
           state: "uncertain",
           createdAt: Date.now(),
         };
@@ -751,7 +771,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
         content,
         request.originalAuthorizationVersion,
         request.clientRequestId,
-        draftId,
+        request.sourceDraftId ?? undefined,
       );
       pendingSendRequest = null;
       removeStoredPendingSendRequest();

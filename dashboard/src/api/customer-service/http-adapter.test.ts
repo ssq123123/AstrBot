@@ -135,6 +135,40 @@ describe("HttpOperatorClient", () => {
     expect(mock.history.post).toHaveLength(1);
   });
 
+  it("posts the source Draft ID for adopt-and-send provenance", async () => {
+    storage.set(OPERATOR_TOKEN_STORAGE_KEY, "operator-token");
+    mock
+      .onPost("/api/operator/v1/conversations/conversation-1/messages")
+      .reply(202, {
+        requestId: "request-1",
+        authorizationVersion: 5,
+        message: {
+          id: "message-1",
+          author: "operator",
+          authorName: "Operator",
+          content: "edited draft text",
+          createdAt: "2026-08-30T00:00:00Z",
+          status: "queued",
+        },
+      });
+    const client = new HttpOperatorClient();
+
+    await client.sendMessage(
+      "conversation-1",
+      "edited draft text",
+      4,
+      "11111111-1111-4111-8111-111111111111",
+      "draft-1",
+    );
+
+    expect(JSON.parse(mock.history.post[0].data)).toEqual({
+      content: "edited draft text",
+      authorization_version: 4,
+      client_request_id: "11111111-1111-4111-8111-111111111111",
+      source_draft_id: "draft-1",
+    });
+  });
+
   it("creates and reads the real bounded Draft lifecycle", async () => {
     storage.set(OPERATOR_TOKEN_STORAGE_KEY, "operator-token");
     const attempt = {
