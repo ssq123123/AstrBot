@@ -326,7 +326,7 @@ class ProviderManager:
             )
         return self._resolve_using_provider(provider_type, umo, provider_id)
 
-    async def initialize(self) -> None:
+    async def initialize(self, *, initialize_mcp: bool = True) -> None:
         # 逐个初始化提供商
         for provider_config in self.providers_config:
             try:
@@ -393,7 +393,9 @@ class ProviderManager:
             except Exception:
                 logger.error("MCP init background task failed", exc_info=True)
 
-        if self._mcp_init_task is None or self._mcp_init_task.done():
+        if initialize_mcp and (
+            self._mcp_init_task is None or self._mcp_init_task.done()
+        ):
             self._mcp_init_task = asyncio.create_task(
                 _init_mcp_clients_bg(),
                 name="provider-manager:mcp-init",
