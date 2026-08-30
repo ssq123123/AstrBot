@@ -28,6 +28,7 @@ from pydantic import (
 )
 
 from astrbot.core.provider.provider import Provider
+from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
 
 if TYPE_CHECKING:
     from astrbot.core.provider.manager import ProviderManager
@@ -39,6 +40,7 @@ GENERATION_SCOPE = "customer-service.generate-draft"
 MAXIMUM_REQUEST_BYTES = 131_072
 _TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
 _VISIBLE_ID_PATTERN = re.compile(r"^[\x21-\x7e]{1,128}$")
+_DIGEST_PATTERN = re.compile(r"^sha-256:[A-Za-z0-9_-]{43}$")
 
 BoundedId = Annotated[str, Field(min_length=1, max_length=128)]
 RiskCode = Annotated[str, Field(min_length=1, max_length=128)]
@@ -111,6 +113,10 @@ class GenerateDraftRequest(BaseModel):
     conversation_context: list[GenerationContextItem] = Field(max_length=24)
     references: list[GenerationReferenceInput] = Field(max_length=12)
     allowed_risk_codes: list[RiskCode] = Field(max_length=20)
+    maximum_output_tokens: int = Field(ge=1, le=8_192)
+    reserved_input_tokens: int = Field(ge=1, le=1_048_576)
+    prompt_profile_version: str = Field(min_length=1, max_length=64)
+    generation_input_digest: str = Field(pattern=_DIGEST_PATTERN.pattern)
     deadline: AwareDatetime
 
 
@@ -336,6 +342,11 @@ def create_generation_app(
         resolved = await manager.get_provider_by_id(settings.provider_id)
         if not isinstance(resolved, Provider):
             return _error("GENERATION_PROVIDER_NOT_CONFIGURED", 422)
+        if (
+            not isinstance(resolved, ProviderOpenAIOfficial)
+            or resolved.provider_config.get("type") != "openai_chat_completion"
+        ):
+            return _error("GENERATION_BUDGET_UNENFORCEABLE", 422)
         prompt = json.dumps(
             {
                 "conversation_context": [
@@ -362,13 +373,14 @@ def create_generation_app(
                     image_urls=[],
                     audio_urls=[],
                     request_max_retries=1,
+                    max_tokens=payload.maximum_output_tokens,
                 )
         except TimeoutError:
             return _error("GENERATION_PROVIDER_UNCERTAIN", 504)
         except Exception:
             return _error("GENERATION_PROVIDER_UNCERTAIN", 503)
         if (
-            completion.role == "tool"
+            completion.role != "assistant"
             or completion.tools_call_args
             or completion.tools_call_name
             or completion.tools_call_ids
@@ -393,11 +405,23 @@ def create_generation_app(
         if not model_name or len(model_name) > 256:
             return _error("GENERATION_OUTPUT_INVALID", 422)
         usage = completion.usage
+        if (
+            usage is None
+            or any(
+                not isinstance(value, int) or isinstance(value, bool) or value < 0
+                for value in (usage.input_other, usage.input_cached, usage.output)
+            )
+            or usage.input > payload.reserved_input_tokens
+            or usage.output > payload.maximum_output_tokens
+            or usage.total
+            > payload.reserved_input_tokens + payload.maximum_output_tokens
+        ):
+            return _error("GENERATION_PROVIDER_CONTRACT_VIOLATION", 422)
         usage_response = GenerationUsageResponse(
-            input_tokens=usage.input_other if usage is not None else 0,
-            cached_input_tokens=usage.input_cached if usage is not None else 0,
-            output_tokens=usage.output if usage is not None else 0,
-            total_tokens=usage.total if usage is not None else 0,
+            input_tokens=usage.input_other,
+            cached_input_tokens=usage.input_cached,
+            output_tokens=usage.output,
+            total_tokens=usage.total,
         )
         response = GenerateDraftResponse(
             text=model_output.text,

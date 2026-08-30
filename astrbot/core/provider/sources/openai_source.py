@@ -545,6 +545,7 @@ class ProviderOpenAIOfficial(Provider):
                 payloads["tools"] = tool_list
                 payloads["tool_choice"] = payloads.get("tool_choice", "auto")
 
+        enforced_max_tokens = payloads.get("max_tokens")
         # 不在默认参数中的参数放在 extra_body 中
         extra_body = {}
         to_del = []
@@ -559,6 +560,9 @@ class ProviderOpenAIOfficial(Provider):
         custom_extra_body = self.provider_config.get("custom_extra_body", {})
         if isinstance(custom_extra_body, dict):
             extra_body.update(custom_extra_body)
+        if enforced_max_tokens is not None:
+            for alias in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
+                extra_body.pop(alias, None)
         self._apply_provider_specific_request_overrides(payloads, extra_body)
 
         model = payloads.get("model", "").lower()
@@ -993,6 +997,15 @@ class ProviderOpenAIOfficial(Provider):
         model = model or self.get_model()
 
         payloads = {"messages": context_query, "model": model}
+        maximum_tokens = kwargs.get("max_tokens")
+        if maximum_tokens is not None:
+            if (
+                not isinstance(maximum_tokens, int)
+                or isinstance(maximum_tokens, bool)
+                or maximum_tokens <= 0
+            ):
+                raise ValueError("max_tokens must be a positive integer")
+            payloads["max_tokens"] = maximum_tokens
 
         self._finally_convert_payload(payloads)
 

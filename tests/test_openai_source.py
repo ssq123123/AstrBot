@@ -60,6 +60,74 @@ def _make_groq_provider(overrides: dict | None = None) -> ProviderGroq:
     )
 
 
+@pytest.mark.asyncio
+async def test_customer_service_max_tokens_enters_chat_completion_payload():
+    provider = _make_provider()
+
+    payload, _ = await provider._prepare_chat_payload(
+        "bounded draft",
+        system_prompt="system",
+        max_tokens=321,
+    )
+
+    assert payload["max_tokens"] == 321
+
+
+@pytest.mark.asyncio
+async def test_customer_service_max_tokens_cannot_be_overridden_by_extra_body(
+    monkeypatch,
+):
+    provider = _make_provider(
+        {
+            "custom_extra_body": {
+                "max_tokens": 999,
+                "max_completion_tokens": 999,
+                "max_output_tokens": 999,
+            }
+        }
+    )
+    captured: dict[str, object] = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return ChatCompletion.model_validate(
+            {
+                "id": "chatcmpl-budget",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "gpt-4o-mini",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 1,
+                    "completion_tokens": 1,
+                    "total_tokens": 2,
+                },
+            }
+        )
+
+    monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+    try:
+        await provider._query(
+            {
+                "model": "gpt-4o-mini",
+                "messages": [{"role": "user", "content": "bounded"}],
+                "max_tokens": 321,
+            },
+            tools=None,
+        )
+    finally:
+        await provider.terminate()
+
+    assert captured["max_tokens"] == 321
+    assert captured["extra_body"] == {}
+
+
 def test_create_http_client_uses_openai_httpx_module(monkeypatch):
     captured: dict[str, object] = {}
     fake_httpx_module = object()
