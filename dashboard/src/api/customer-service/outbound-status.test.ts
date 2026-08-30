@@ -23,6 +23,20 @@ describe("Operator outbound status copy", () => {
     }
     expect(zhCN.timeline.status.sent).toBe("已提交至微信客户端，无送达回执");
     expect(zhCN.timeline.status.unknown).toContain("禁止重复发送");
+    expect(zhCN.timeline.status.accepted).toBe(
+      "Gateway 已接收，等待微信客户端提交",
+    );
+    expect(enUS.timeline.status.accepted).toBe(
+      "Accepted by Gateway; waiting for WeChat client submission",
+    );
+    expect(ruRU.timeline.status.accepted).not.toMatch(/Hook/i);
+    expect(
+      JSON.stringify(
+        [zhCN, enUS, ruRU].map((item) => item.timeline.status.accepted),
+      ),
+    ).not.toMatch(
+      /Hook 已受理|Accepted by Gateway \/ Hook|Принято Gateway \/ Hook/i,
+    );
     expect(JSON.stringify(zhCN.timeline.status)).not.toMatch(
       /客户已收到|客户已读/,
     );

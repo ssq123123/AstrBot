@@ -116,6 +116,25 @@ describe("HttpOperatorClient", () => {
     );
   });
 
+  it("does not retry a POST when no HTTP response is received", async () => {
+    storage.set(OPERATOR_TOKEN_STORAGE_KEY, "operator-token");
+    mock
+      .onPost("/api/operator/v1/conversations/conversation-1/messages")
+      .networkErrorOnce();
+    const client = new HttpOperatorClient();
+
+    await expect(
+      client.sendMessage(
+        "conversation-1",
+        "uncertain text",
+        4,
+        "11111111-1111-4111-8111-111111111111",
+      ),
+    ).rejects.toMatchObject({ responseReceived: false });
+
+    expect(mock.history.post).toHaveLength(1);
+  });
+
   it("rejects disabled draft and retry locally with zero HTTP calls", async () => {
     storage.set(OPERATOR_TOKEN_STORAGE_KEY, "operator-token");
     const client = new HttpOperatorClient();
