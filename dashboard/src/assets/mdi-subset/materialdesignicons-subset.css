@@ -1,4 +1,4 @@
-/* Auto-generated MDI subset – 290 icons */
+/* Auto-generated MDI subset – 292 icons */
 /* Do not edit manually. Run: pnpm run subset-icons */
 
 @font-face {
@@ -62,6 +62,10 @@
 
 .mdi-alert-circle-outline::before {
   content: "\F05D6";
+}
+
+.mdi-alert-octagon-outline::before {
+  content: "\F0CE6";
 }
 
 .mdi-alert-outline::before {
@@ -170,6 +174,10 @@
 
 .mdi-calendar-plus::before {
   content: "\F00F3";
+}
+
+.mdi-cancel::before {
+  content: "\F073A";
 }
 
 .mdi-card-account-details-outline::before {

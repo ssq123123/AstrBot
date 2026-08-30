@@ -54,6 +54,12 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   let detailSequence = 0;
   let eventRefreshTimer: number | null = null;
   let eventRefreshRunning = false;
+  let pendingSendRequest: {
+    conversationId: string;
+    content: string;
+    authorizationVersion: number;
+    clientRequestId: string;
+  } | null = null;
   const pendingEventConversations = new Set<string>();
 
   const isDemo = computed(() => client.mode === "demo");
@@ -408,19 +414,60 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
     if (!conversation || !hasCapability("message.send")) {
       return;
     }
+    const authorizationVersion = conversation.authorizationVersion;
+    if (
+      !pendingSendRequest ||
+      pendingSendRequest.conversationId !== conversation.id ||
+      pendingSendRequest.content !== content ||
+      pendingSendRequest.authorizationVersion !== authorizationVersion
+    ) {
+      pendingSendRequest = {
+        conversationId: conversation.id,
+        content,
+        authorizationVersion,
+        clientRequestId: crypto.randomUUID(),
+      };
+    }
     busyAction.value = "send";
     try {
-      await client.sendMessage(
+      const result = await client.sendMessage(
         conversation.id,
         content,
-        conversation.authorizationVersion,
+        authorizationVersion,
+        pendingSendRequest.clientRequestId,
         draftId,
       );
+      pendingSendRequest = null;
       draft.value = null;
-      await Promise.all([
+      const existing = messages.value.findIndex(
+        (message) => message.id === result.message.id,
+      );
+      if (existing >= 0) {
+        messages.value.splice(existing, 1, result.message);
+      } else {
+        messages.value.push(result.message);
+      }
+      if (selectedConversation.value?.id === conversation.id) {
+        applyDetail({
+          ...selectedConversation.value,
+          authorizationVersion: result.authorizationVersion,
+          lastMessage: result.message.content,
+          updatedAt: result.message.createdAt,
+        });
+      }
+      await Promise.allSettled([
         refreshConversations(),
         refreshSelectedConversation(true),
       ]);
+      return result;
+    } catch (error) {
+      if (
+        error instanceof OperatorApiError &&
+        error.code === "IDEMPOTENCY_CONFLICT"
+      ) {
+        pendingSendRequest = null;
+      }
+      throw error;
     } finally {
       busyAction.value = null;
     }
@@ -523,6 +570,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
       eventRefreshTimer = null;
     }
     pendingEventConversations.clear();
+    pendingSendRequest = null;
   }
 
   return {

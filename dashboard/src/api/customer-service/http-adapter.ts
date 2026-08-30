@@ -14,6 +14,7 @@ import {
   type OperatorEvent,
   type OperatorIdentity,
   type QueueSummary,
+  type SendMessageAccepted,
 } from "./contracts";
 
 const API_PREFIX = "/api/operator/v1";
@@ -203,12 +204,35 @@ export class HttpOperatorClient implements OperatorClient {
   }
 
   async sendMessage(
-    _conversationId: string,
-    _content: string,
-    _authorizationVersion: number,
+    conversationId: string,
+    content: string,
+    authorizationVersion: number,
+    clientRequestId: string,
     _draftId?: string,
-  ): Promise<void> {
-    return capabilityDisabled("message.send");
+  ): Promise<SendMessageAccepted> {
+    try {
+      const response = await operatorHttpClient.post<SendMessageAccepted>(
+        `${API_PREFIX}/conversations/${encodeURIComponent(
+          conversationId,
+        )}/messages`,
+        {
+          content,
+          authorization_version: authorizationVersion,
+          client_request_id: clientRequestId,
+        },
+        requestConfig(),
+      );
+      if (response.status !== 202) {
+        throw new OperatorApiError(
+          "Customer Service 未接受发送请求",
+          "SEND_NOT_ACCEPTED",
+          response.status,
+        );
+      }
+      return response.data;
+    } catch (error) {
+      throw normalizeError(error);
+    }
   }
 
   async retryMessage(_messageId: string): Promise<void> {

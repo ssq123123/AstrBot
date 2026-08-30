@@ -11,6 +11,7 @@ import {
   type OperatorClient,
   type OperatorEvent,
   type QueueSummary,
+  type SendMessageAccepted,
 } from "./contracts";
 import {
   createDemoConversations,
@@ -91,6 +92,14 @@ export class DemoOperatorClient implements OperatorClient {
   private connectionListeners = new Set<(status: ConnectionStatus) => void>();
   private connected = true;
   private eventId = 0;
+  private sentRequests = new Map<
+    string,
+    {
+      conversationId: string;
+      content: string;
+      result: SendMessageAccepted;
+    }
+  >();
 
   async getMe(signal?: AbortSignal) {
     await wait(160, signal);
@@ -325,8 +334,23 @@ export class DemoOperatorClient implements OperatorClient {
     conversationId: string,
     content: string,
     authorizationVersion: number,
+    clientRequestId: string,
     draftId?: string,
-  ): Promise<void> {
+  ): Promise<SendMessageAccepted> {
+    const existing = this.sentRequests.get(clientRequestId);
+    if (existing) {
+      if (
+        existing.conversationId !== conversationId ||
+        existing.content !== content
+      ) {
+        throw new OperatorApiError(
+          "client_request_id 已绑定其他内容",
+          "IDEMPOTENCY_CONFLICT",
+          409,
+        );
+      }
+      return clone(existing.result);
+    }
     const conversation = this.findConversation(conversationId);
     this.assertVersion(conversation, authorizationVersion);
     if (
@@ -354,30 +378,47 @@ export class DemoOperatorClient implements OperatorClient {
       );
     }
     const messageId = crypto.randomUUID();
+    const requestId = crypto.randomUUID();
     const createdAt = new Date().toISOString();
-    conversation.messages.push({
+    const message: ConversationMessage = {
       id: messageId,
       author: "operator",
       authorName: demoOperator.name,
-      content: content.trim(),
+      content,
       createdAt,
-      status: "sending",
-    });
-    conversation.lastMessage = content.trim();
+      status: "queued",
+    };
+    conversation.messages.push(message);
+    conversation.authorizationVersion += 1;
+    conversation.lastMessage = content;
     conversation.updatedAt = createdAt;
+    const result: SendMessageAccepted = {
+      requestId,
+      authorizationVersion: conversation.authorizationVersion,
+      message: clone(message),
+    };
+    this.sentRequests.set(clientRequestId, {
+      conversationId,
+      content,
+      result: clone(result),
+    });
     this.emit(conversation);
-    await wait(680);
-    const message = conversation.messages.find((item) => item.id === messageId);
-    if (message) {
-      if (content.includes("#模拟失败")) {
-        message.status = "failed";
-        message.failureReason = "Demo 渠道主动模拟失败";
-      } else {
-        message.status = "sent";
+    window.setTimeout(() => {
+      const current = conversation.messages.find(
+        (item) => item.id === messageId,
+      );
+      if (current) {
+        if (content.includes("#模拟失败")) {
+          current.status = "failed";
+          current.failureReason = "Demo 渠道主动模拟失败";
+        } else {
+          current.status = "sent";
+        }
       }
-    }
-    conversation.draft = null;
-    this.emit(conversation);
+      conversation.draft = null;
+      this.emit(conversation);
+    }, 680);
+    return result;
   }
 
   async retryMessage(messageId: string): Promise<void> {

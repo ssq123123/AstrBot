@@ -200,13 +200,30 @@ watch(messageSignature, (_, previous) => {
                   :custom-html-tags="customMarkdownTags"
                 />
               </div>
-              <div v-if="message.author === 'operator'" class="delivery-status">
-                <template v-if="message.status === 'sending'">
+              <div
+                v-if="message.author === 'operator'"
+                class="delivery-status"
+                :class="`delivery-status--${message.status || 'none'}`"
+                :role="message.status === 'unknown' ? 'alert' : 'status'"
+              >
+                <template v-if="message.status === 'queued'">
+                  <v-icon icon="mdi-clock-outline" size="14" />
+                  <span>{{ tm("timeline.status.queued") }}</span>
+                </template>
+                <template v-else-if="message.status === 'sending'">
                   <v-progress-circular indeterminate size="12" width="2" />
                   <span>{{ tm("timeline.status.sending") }}</span>
                 </template>
+                <template v-else-if="message.status === 'accepted'">
+                  <v-icon
+                    icon="mdi-shield-check-outline"
+                    size="14"
+                    color="info"
+                  />
+                  <span>{{ tm("timeline.status.accepted") }}</span>
+                </template>
                 <template v-else-if="message.status === 'sent'">
-                  <v-icon icon="mdi-check-all" size="14" color="success" />
+                  <v-icon icon="mdi-check" size="14" color="success" />
                   <span>{{ tm("timeline.status.sent") }}</span>
                 </template>
                 <template v-else-if="message.status === 'failed'">
@@ -231,6 +248,18 @@ watch(messageSignature, (_, previous) => {
                   >
                     {{ tm("timeline.retry") }}
                   </v-btn>
+                </template>
+                <template v-else-if="message.status === 'unknown'">
+                  <v-icon
+                    icon="mdi-alert-octagon-outline"
+                    size="15"
+                    color="error"
+                  />
+                  <strong>{{ tm("timeline.status.unknown") }}</strong>
+                </template>
+                <template v-else-if="message.status === 'cancelled'">
+                  <v-icon icon="mdi-cancel" size="14" />
+                  <span>{{ tm("timeline.status.cancelled") }}</span>
                 </template>
               </div>
             </div>
@@ -434,6 +463,16 @@ watch(messageSignature, (_, previous) => {
   margin-top: 4px;
   color: rgba(var(--v-theme-on-surface), 0.52);
   font-size: 0.66rem;
+}
+
+.delivery-status--unknown {
+  max-width: min(100%, 440px);
+  padding: 5px 8px;
+  border: 1px solid rgba(var(--v-theme-error), 0.3);
+  border-radius: 8px;
+  color: rgb(var(--v-theme-error));
+  background: rgba(var(--v-theme-error), 0.08);
+  line-height: 1.35;
 }
 
 .retry-button {

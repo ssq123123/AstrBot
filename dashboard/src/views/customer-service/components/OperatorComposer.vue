@@ -106,7 +106,7 @@ function insertQuickReply(reply: string) {
         <span class="shortcut-hint">{{ tm("composer.shortcut") }}</span>
       </div>
       <div class="composer-submit">
-        <span class="character-count">{{ modelValue.length }} / 2000</span>
+        <span class="character-count">{{ modelValue.length }} / 8192</span>
         <v-btn
           color="primary"
           variant="flat"

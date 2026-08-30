@@ -49,9 +49,13 @@
     "loadOlder": "Load older messages",
     "retry": "Retry",
     "status": {
-      "sending": "Sending",
-      "sent": "Accepted by gateway",
-      "failed": "Send failed"
+      "queued": "Waiting to submit",
+      "sending": "Submitting",
+      "accepted": "Accepted by Gateway / Hook",
+      "sent": "Submitted to the WeChat client; no delivery receipt",
+      "failed": "Send failed",
+      "unknown": "Send outcome unknown. Do not send again",
+      "cancelled": "Cancelled"
     }
   },
   "draft": {
@@ -139,7 +143,7 @@
     "retrySuccess": "Failed message retried"
   },
   "errors": {
-    "authorizationConflict": "Authorization changed (current v{version}). The view was refreshed; verify and retry.",
+    "authorizationConflict": "The customer sent new content or the conversation changed (current v{version}). Your draft was kept; review it before sending again.",
     "unknown": "The operation failed. Try again."
   },
   "common": {

@@ -111,7 +111,7 @@ function showFeedback(
 async function handleActionError(error: unknown) {
   if (error instanceof OperatorApiError) {
     if (error.code === "AUTHORIZATION_VERSION_CONFLICT") {
-      await workbench.refreshSelectedConversation();
+      await workbench.refreshSelectedConversation(true);
       showFeedback(
         tm("errors.authorizationConflict", {
           version: error.currentAuthorizationVersion || "-",
@@ -237,8 +237,8 @@ function insertDraft() {
 }
 
 async function sendComposer() {
-  const content = composer.value.trim();
-  if (!content) {
+  const content = composer.value;
+  if (!content.trim()) {
     return;
   }
   const succeeded = await runAction(
