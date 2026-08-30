@@ -18,11 +18,16 @@ from astrbot.core.customer_service_generation import (
 )
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
 from astrbot.core.provider.provider import Provider
+from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
 
 
-class FakeProvider(Provider):
+class FakeProvider(ProviderOpenAIOfficial):
     def __init__(self, completion: LLMResponse, *, delay: float = 0) -> None:
-        super().__init__({"id": "provider-exact", "type": "openai_chat_completion"}, {})
+        Provider.__init__(
+            self,
+            {"id": "provider-exact", "type": "openai_chat_completion"},
+            {},
+        )
         self.set_model("model-exact")
         self.completion = completion
         self.delay = delay
@@ -88,6 +93,12 @@ def _payload(*, deadline_seconds: float = 10) -> dict[str, Any]:
             }
         ],
         "allowed_risk_codes": ["POLICY_UNCERTAIN"],
+        "maximum_output_tokens": 64,
+        "reserved_input_tokens": 512,
+        "prompt_profile_version": "operator-ai-draft-v1",
+        "generation_input_digest": (
+            "sha-256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        ),
         "deadline": (
             datetime.now(UTC) + timedelta(seconds=deadline_seconds)
         ).isoformat(),
@@ -98,8 +109,9 @@ def _completion(
     content: str = '{"text":"Twelve months.","used_ref_ids":["ref-1"],"risk_flags":[]}',
     **kwargs: Any,
 ) -> LLMResponse:
+    role = kwargs.pop("role", "assistant")
     return LLMResponse(
-        role="assistant",
+        role=role,
         completion_text=content,
         usage=TokenUsage(input_other=10, input_cached=2, output=5),
         **kwargs,
@@ -121,6 +133,7 @@ def test_exact_provider_and_side_effect_free_call_contract() -> None:
     assert call["image_urls"] == []
     assert call["audio_urls"] == []
     assert call["request_max_retries"] == 1
+    assert call["max_tokens"] == 64
     assert call["system_prompt"] == "Return strict JSON only."
     assert "How long is the warranty?" in call["prompt"]
     assert response.json() == {
@@ -161,6 +174,21 @@ def test_auth_and_provider_id_fail_closed_before_generation() -> None:
     assert provider.calls == []
 
 
+def test_provider_without_verified_output_budget_support_fails_closed() -> None:
+    provider = FakeProvider(_completion())
+    provider.provider_config["type"] = "unknown_chat_completion"
+    app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), FakeProviderManager(provider)
+    )
+
+    with TestClient(app) as client:
+        response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
+
+    assert response.status_code == 422
+    assert response.json() == {"code": "GENERATION_BUDGET_UNENFORCEABLE"}
+    assert provider.calls == []
+
+
 def test_tool_call_and_invalid_json_are_deterministically_rejected() -> None:
     cases = [
         _completion(
@@ -173,6 +201,10 @@ def test_tool_call_and_invalid_json_are_deterministically_rejected() -> None:
         _completion('{"text":"answer","used_ref_ids":[],"risk_flags":["UNKNOWN"]}'),
         _completion(
             '{"text":"first","text":"second","used_ref_ids":[],"risk_flags":[]}'
+        ),
+        _completion(
+            '{"text":"answer","used_ref_ids":["ref-1"],"risk_flags":[]}',
+            role="err",
         ),
     ]
     for completion in cases:
@@ -204,6 +236,22 @@ def test_empty_and_oversized_output_are_rejected_without_repair_call() -> None:
         assert response.status_code == 422
         assert response.json()["code"] == "GENERATION_OUTPUT_INVALID"
         assert len(provider.calls) == 1
+
+
+def test_provider_usage_over_budget_is_not_returned_as_billing_fact() -> None:
+    completion = _completion()
+    completion.usage = TokenUsage(input_other=10, input_cached=2, output=65)
+    provider = FakeProvider(completion)
+    app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), FakeProviderManager(provider)
+    )
+
+    with TestClient(app) as client:
+        response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
+
+    assert response.status_code == 422
+    assert response.json() == {"code": "GENERATION_PROVIDER_CONTRACT_VIOLATION"}
+    assert len(provider.calls) == 1
 
 
 def test_provider_timeout_is_uncertain_and_not_retried() -> None:
