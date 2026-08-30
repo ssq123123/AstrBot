@@ -163,6 +163,68 @@ describe("useOperatorWorkbench", () => {
     expect(client.retryMessage).not.toHaveBeenCalled();
   });
 
+  it("reuses one browser request ID after network failure and adopts queued state", async () => {
+    const enabledIdentity: OperatorIdentity = {
+      ...identity,
+      capabilities: { ...identity.capabilities, "message.send": true },
+    };
+    const claimed: ConversationDetail = {
+      ...detail("conversation-1"),
+      mode: "HUMAN",
+      assignedOperatorId: identity.id,
+      assignedOperatorName: identity.name,
+      authorizationVersion: 4,
+    };
+    const acceptedMessage = {
+      id: "queued-message",
+      author: "operator" as const,
+      authorName: identity.name,
+      content: " exact text ",
+      createdAt: "2026-08-30T00:01:00Z",
+      status: "queued" as const,
+    };
+    const sendMessage = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("network response lost"))
+      .mockResolvedValueOnce({
+        requestId: "request-1",
+        authorizationVersion: 5,
+        message: acceptedMessage,
+      });
+    const client = fakeClient({
+      sendMessage,
+      getConversation: vi.fn(async () => ({
+        ...claimed,
+        authorizationVersion: 5,
+      })),
+      listMessages: vi.fn(async () => ({
+        items: [acceptedMessage],
+        nextCursor: null,
+        hasMore: false,
+      })),
+    });
+    vi.stubGlobal("crypto", {
+      randomUUID: vi.fn(() => "11111111-1111-4111-8111-111111111111"),
+    });
+    const workbench = useOperatorWorkbench(client);
+    workbench.operator.value = enabledIdentity;
+    workbench.selectedConversationId.value = claimed.id;
+    workbench.selectedConversation.value = claimed;
+
+    await expect(workbench.sendMessage(" exact text ")).rejects.toThrow(
+      "network response lost",
+    );
+    await workbench.sendMessage(" exact text ");
+
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(sendMessage.mock.calls[0][3]).toBe(
+      "11111111-1111-4111-8111-111111111111",
+    );
+    expect(sendMessage.mock.calls[1][3]).toBe(sendMessage.mock.calls[0][3]);
+    expect(workbench.selectedConversation.value?.authorizationVersion).toBe(5);
+    expect(workbench.messages.value).toEqual([acceptedMessage]);
+  });
+
   it("coalesces an SSE burst into one bounded list and detail refresh", async () => {
     vi.useFakeTimers();
     let eventHandler: ((event: OperatorEvent) => void) | undefined;

@@ -22,7 +22,8 @@ describe("DemoOperatorClient", () => {
     const mePromise = client.getMe();
     await vi.advanceTimersByTimeAsync(200);
     const me = await mePromise;
-    expect(me.capabilities["draft.generate"]).toBe(true);
+    expect(me.capabilities["draft.generate"]).toBe(false);
+    expect(me.capabilities["message.retry"]).toBe(false);
 
     const listPromise = client.listConversations({ filter: "all", limit: 2 });
     await vi.advanceTimersByTimeAsync(250);
