@@ -26,9 +26,9 @@ export const demoOperator: OperatorIdentity = {
     "conversation.read": true,
     "conversation.takeover": true,
     "conversation.release": true,
-    "message.send": true,
-    "draft.generate": true,
-    "message.retry": true,
+    "message.send": false,
+    "draft.generate": false,
+    "message.retry": false,
   },
   accessibleQueues: [
     "queue-after-sales-priority",

@@ -19,7 +19,14 @@ export type OperatorCapability =
 
 export type MessageAuthor = "customer" | "bot" | "operator" | "system";
 
-export type MessageDeliveryStatus = "sending" | "sent" | "failed";
+export type MessageDeliveryStatus =
+  | "queued"
+  | "sending"
+  | "accepted"
+  | "sent"
+  | "failed"
+  | "unknown"
+  | "cancelled";
 
 export type ConnectionStatus = "connecting" | "connected" | "disconnected";
 
@@ -114,6 +121,13 @@ export interface ConversationMessage {
   createdAt: string;
   status?: MessageDeliveryStatus | null;
   failureReason?: string | null;
+  reasonCode?: string | null;
+}
+
+export interface SendMessageAccepted {
+  requestId: string;
+  authorizationVersion: number;
+  message: ConversationMessage;
 }
 
 export interface KnowledgeCitation {
@@ -200,8 +214,9 @@ export interface OperatorClient {
     conversationId: string,
     content: string,
     authorizationVersion: number,
+    clientRequestId: string,
     draftId?: string,
-  ): Promise<void>;
+  ): Promise<SendMessageAccepted>;
   retryMessage(messageId: string): Promise<void>;
   subscribe(
     onEvent: (event: OperatorEvent) => void,

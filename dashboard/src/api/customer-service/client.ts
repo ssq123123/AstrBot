@@ -11,8 +11,10 @@ if (adapterMode === "demo" && !import.meta.env.DEV) {
   );
 }
 
-const operatorClient: OperatorClient =
-  adapterMode === "demo" ? new DemoOperatorClient() : new HttpOperatorClient();
+let operatorClient: OperatorClient = new HttpOperatorClient();
+if (import.meta.env.DEV && adapterMode === "demo") {
+  operatorClient = new DemoOperatorClient();
+}
 
 export function getOperatorClient() {
   return operatorClient;
