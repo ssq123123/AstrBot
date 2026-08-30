@@ -132,6 +132,8 @@ export interface SendMessageAccepted {
 
 export interface KnowledgeCitation {
   refId: string;
+  bindingId: string;
+  bindingVersion: number;
   knowledgeBaseId: string;
   knowledgeId: string;
   chunkId: string;

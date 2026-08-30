@@ -268,7 +268,7 @@ export class HttpOperatorClient implements OperatorClient {
     content: string,
     authorizationVersion: number,
     clientRequestId: string,
-    _draftId?: string,
+    draftId?: string,
   ): Promise<SendMessageAccepted> {
     try {
       const response = await operatorHttpClient.post<SendMessageAccepted>(
@@ -279,6 +279,7 @@ export class HttpOperatorClient implements OperatorClient {
           content,
           authorization_version: authorizationVersion,
           client_request_id: clientRequestId,
+          source_draft_id: draftId,
         },
         requestConfig(),
       );

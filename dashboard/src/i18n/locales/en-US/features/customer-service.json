@@ -70,6 +70,8 @@
     "insert": "Insert into composer",
     "adoptAndSend": "Adopt and send",
     "stale": "The authorization version changed and this draft is stale. Regenerate before use.",
+    "staleComposer": "The composer retains a stale Draft source. Regenerate, or explicitly convert it to a normal manual message before sending.",
+    "convertToManual": "Convert to manual message",
     "unknown": "The generation result is unknown. The old attempt will not call the model again; explicitly regenerate to create a new attempt.",
     "retrievalFailed": "Knowledge retrieval failed, so no usable guidance was created.",
     "generationFailed": "Generation failed, so no usable guidance was created.",
@@ -167,6 +169,7 @@
     "releaseSuccess": "Conversation released to pending review",
     "draftReady": "AI guidance generated",
     "draftInserted": "Guidance inserted and ready to edit",
+    "draftConvertedToManual": "Stale Draft source removed; composer text was preserved",
     "messageSent": "Message submitted through Customer Service",
     "retrySuccess": "Failed message retried"
   },

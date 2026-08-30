@@ -136,6 +136,8 @@ function readyDraft(attemptId: string): AiDraft {
     citations: [
       {
         refId: "ref-1",
+        bindingId: "binding-1",
+        bindingVersion: 1,
         knowledgeBaseId: "kb-1",
         knowledgeId: "knowledge-1",
         chunkId: "chunk-1",
@@ -241,6 +243,109 @@ describe("useOperatorWorkbench", () => {
     expect(client.createDraft).not.toHaveBeenCalled();
     expect(client.sendMessage).not.toHaveBeenCalled();
     expect(client.retryMessage).not.toHaveBeenCalled();
+  });
+
+  it("blocks stale Draft provenance and then permits explicit manual send", async () => {
+    installCrypto();
+    const enabledIdentity: OperatorIdentity = {
+      ...identity,
+      capabilities: {
+        ...identity.capabilities,
+        "message.send": true,
+        "draft.generate": true,
+      },
+    };
+    const claimed: ConversationDetail = {
+      ...detail("conversation-1"),
+      mode: "HUMAN",
+      assignedOperatorId: identity.id,
+      assignedOperatorName: identity.name,
+      authorizationVersion: 5,
+    };
+    const sendMessage = vi.fn(async () => ({
+      requestId: "request-1",
+      authorizationVersion: 6,
+      message: {
+        id: "message-1",
+        author: "operator" as const,
+        authorName: identity.name,
+        content: "preserved edited text",
+        createdAt: "2026-08-30T00:01:00Z",
+        status: "queued" as const,
+      },
+    }));
+    const workbench = useOperatorWorkbench(fakeClient({ sendMessage }));
+    workbench.operator.value = enabledIdentity;
+    workbench.selectedConversationId.value = claimed.id;
+    workbench.selectedConversation.value = claimed;
+    workbench.draft.value = readyDraft("attempt-stale");
+    workbench.draftAttempt.value = {
+      attemptId: "attempt-stale",
+      state: "READY",
+      stage: "FINALIZE",
+      authorizationVersion: 4,
+      errorCode: null,
+      draft: readyDraft("attempt-stale"),
+    };
+
+    await expect(
+      workbench.sendMessage("preserved edited text", "draft-attempt-stale"),
+    ).rejects.toMatchObject({ code: "SOURCE_DRAFT_STALE_LOCAL" });
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    await workbench.sendMessage("preserved edited text");
+    expect(sendMessage).toHaveBeenCalledWith(
+      claimed.id,
+      "preserved edited text",
+      5,
+      "11111111-1111-4111-8111-111111111111",
+      undefined,
+    );
+  });
+
+  it("never reuses an uncertain send UUID for a different Draft source", async () => {
+    installCrypto([
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222",
+    ]);
+    const enabledIdentity: OperatorIdentity = {
+      ...identity,
+      capabilities: {
+        ...identity.capabilities,
+        "message.send": true,
+        "draft.generate": true,
+      },
+    };
+    const claimed: ConversationDetail = {
+      ...detail("conversation-1"),
+      mode: "HUMAN",
+      assignedOperatorId: identity.id,
+      assignedOperatorName: identity.name,
+      authorizationVersion: 4,
+    };
+    const sendMessage = vi.fn().mockRejectedValue(new Error("response lost"));
+    const workbench = useOperatorWorkbench(fakeClient({ sendMessage }));
+    workbench.operator.value = enabledIdentity;
+    workbench.selectedConversationId.value = claimed.id;
+    workbench.selectedConversation.value = claimed;
+    workbench.draft.value = readyDraft("attempt-1");
+
+    await expect(
+      workbench.sendMessage("Grounded operator guidance", "draft-attempt-1"),
+    ).rejects.toThrow();
+    workbench.draft.value = readyDraft("attempt-2");
+    await expect(
+      workbench.sendMessage("Grounded operator guidance", "draft-attempt-2"),
+    ).rejects.toThrow();
+
+    expect(sendMessage.mock.calls.map((call) => call[3])).toEqual([
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222",
+    ]);
+    expect(sendMessage.mock.calls.map((call) => call[4])).toEqual([
+      "draft-attempt-1",
+      "draft-attempt-2",
+    ]);
   });
 
   it("posts once, polls with a bound interval, and publishes a READY Draft", async () => {

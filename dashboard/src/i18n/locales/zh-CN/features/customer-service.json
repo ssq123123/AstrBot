@@ -70,6 +70,8 @@
     "insert": "插入输入框",
     "adoptAndSend": "采用并发送",
     "stale": "会话授权版本已变化，这条建议已经过期。请重新生成后再使用。",
+    "staleComposer": "输入框保留了已过期建议的来源。请重新生成，或明确转为普通人工消息后发送。",
+    "convertToManual": "转为普通人工消息",
     "unknown": "生成结果未知，旧 Attempt 不会再次调用模型。请明确点击重新生成。",
     "retrievalFailed": "知识检索失败，未创建可用建议。",
     "generationFailed": "建议生成失败，未创建可用建议。",
@@ -167,6 +169,7 @@
     "releaseSuccess": "会话已释放并返回待人工确认",
     "draftReady": "AI 建议已生成",
     "draftInserted": "建议已插入输入框，可继续编辑",
+    "draftConvertedToManual": "已移除过期建议来源，输入内容保持不变",
     "messageSent": "消息已提交到 Customer Service 发送链路",
     "retrySuccess": "失败消息已重试"
   },

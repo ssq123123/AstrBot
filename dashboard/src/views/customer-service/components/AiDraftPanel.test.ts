@@ -25,6 +25,12 @@ describe("AiDraftPanel contract", () => {
     expect(source).toContain('max-width="calc(100vw - 32px)"');
     expect(source).toContain("overflow-wrap: anywhere");
     expect(source).toMatch(/\.draft-actions[\s\S]*?flex-wrap: wrap/);
+    expect(pageSource).toMatch(
+      /\.stale-source-banner[\s\S]*?min-width: 0[\s\S]*?flex-wrap: wrap/,
+    );
+    expect(pageSource).toMatch(
+      /\.stale-source-banner \.v-btn[\s\S]*?max-width: 100%/,
+    );
   });
 
   it("keeps insertion separate from the explicit P1 send action", () => {
@@ -38,5 +44,17 @@ describe("AiDraftPanel contract", () => {
     );
     expect(source).toContain(':disabled="!canInsert || stale"');
     expect(source).toContain(':disabled="!canSend || stale"');
+  });
+
+  it("preserves stale composer text until explicit manual conversion", () => {
+    expect(pageSource).toContain('v-if="insertedDraftIsStale"');
+    expect(pageSource).toMatch(
+      /async function sendComposer[\s\S]*?if \(insertedDraftIsStale\.value\)[\s\S]*?return/,
+    );
+    const conversion = pageSource.match(
+      /function convertDraftToManual\(\)[\s\S]*?\n}/,
+    )?.[0];
+    expect(conversion).toContain("insertedDraftId.value = undefined");
+    expect(conversion).not.toContain('composer.value = ""');
   });
 });

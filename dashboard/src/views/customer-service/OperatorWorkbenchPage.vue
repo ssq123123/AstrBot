@@ -50,6 +50,9 @@ const {
 
 const composer = ref("");
 const insertedDraftId = ref<string | undefined>();
+const insertedDraftIsStale = computed(
+  () => Boolean(insertedDraftId.value) && draftIsStale.value,
+);
 const mobileView = ref<"queue" | "conversation">("queue");
 const contextDialog = ref(false);
 const dirtyDialog = ref(false);
@@ -115,6 +118,14 @@ async function handleActionError(error: unknown) {
   if (error instanceof OperatorApiError) {
     if (error.code === "GENERATION_RESPONSE_UNCERTAIN") {
       showFeedback(tm("draft.unknown"), "error");
+      return;
+    }
+    if (
+      error.code === "SOURCE_DRAFT_STALE" ||
+      error.code === "SOURCE_DRAFT_STALE_LOCAL"
+    ) {
+      await workbench.refreshSelectedConversation(true);
+      showFeedback(tm("draft.staleComposer"), "error");
       return;
     }
     if (
@@ -271,6 +282,10 @@ async function sendComposer() {
   if (!content.trim()) {
     return;
   }
+  if (insertedDraftIsStale.value) {
+    showFeedback(tm("draft.staleComposer"), "error");
+    return;
+  }
   const succeeded = await runAction(
     () => workbench.sendMessage(content, insertedDraftId.value),
     tm("feedback.messageSent"),
@@ -279,6 +294,11 @@ async function sendComposer() {
     composer.value = "";
     insertedDraftId.value = undefined;
   }
+}
+
+function convertDraftToManual() {
+  insertedDraftId.value = undefined;
+  showFeedback(tm("feedback.draftConvertedToManual"), "info");
 }
 
 async function adoptAndSend() {
@@ -538,6 +558,19 @@ onBeforeUnmount(() => {
             @insert="insertDraft"
             @send="adoptAndSend"
           />
+
+          <div v-if="insertedDraftIsStale" class="stale-source-banner">
+            <v-icon icon="mdi-alert-outline" size="17" />
+            <span>{{ tm("draft.staleComposer") }}</span>
+            <v-btn
+              size="small"
+              variant="tonal"
+              color="warning"
+              @click="convertDraftToManual"
+            >
+              {{ tm("draft.convertToManual") }}
+            </v-btn>
+          </div>
 
           <OperatorComposer
             v-model="composer"
@@ -816,6 +849,29 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   border-radius: 18px;
   background: rgb(var(--v-theme-surface));
+}
+
+.stale-source-banner {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+  color: rgb(var(--v-theme-warning));
+  background: rgba(var(--v-theme-warning), 0.09);
+}
+
+.stale-source-banner span {
+  min-width: 0;
+  flex: 1 1 220px;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  font-size: 0.72rem;
+}
+
+.stale-source-banner .v-btn {
+  max-width: 100%;
 }
 
 .conversation-header {
