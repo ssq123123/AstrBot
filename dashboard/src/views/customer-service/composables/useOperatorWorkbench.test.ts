@@ -9,6 +9,7 @@ import type {
 } from "@/api/customer-service/contracts";
 import { OperatorApiError } from "@/api/customer-service/contracts";
 import {
+  PENDING_DRAFT_CREATE_STORAGE_KEY,
   PENDING_SEND_STORAGE_KEY,
   useOperatorWorkbench,
 } from "./useOperatorWorkbench";
@@ -524,6 +525,221 @@ describe("useOperatorWorkbench", () => {
       "conversation-1",
       "conversation-1",
     ]);
+  });
+
+  it("replays a response-lost Draft create with one UUID, version, and Attempt", async () => {
+    const enabledIdentity: OperatorIdentity = {
+      ...identity,
+      capabilities: { ...identity.capabilities, "draft.generate": true },
+    };
+    const claimed = {
+      ...detail("conversation-1"),
+      mode: "HUMAN" as const,
+      assignedOperatorId: identity.id,
+      assignedOperatorName: identity.name,
+      authorizationVersion: 4,
+    };
+    const attempts = new Map<string, string>();
+    const createDraft = vi.fn(
+      async (
+        _conversationId: string,
+        _authorizationVersion: number,
+        clientRequestId: string,
+      ) => {
+        const existing = attempts.get(clientRequestId);
+        if (!existing) {
+          attempts.set(clientRequestId, "attempt-committed");
+          throw new Error("accepted response was lost");
+        }
+        return {
+          attemptId: existing,
+          state: "PENDING" as const,
+          authorizationVersion: 4,
+        };
+      },
+    );
+    const getDraftAttempt = vi.fn(async () => ({
+      attemptId: "attempt-committed",
+      state: "READY" as const,
+      stage: "FINALIZE" as const,
+      authorizationVersion: 4,
+      errorCode: null,
+      draft: readyDraft("attempt-committed"),
+    }));
+    const cryptoSpies = installCrypto();
+    const workbench = useOperatorWorkbench(
+      fakeClient({ createDraft, getDraftAttempt }),
+    );
+    workbench.operator.value = enabledIdentity;
+    workbench.selectedConversationId.value = claimed.id;
+    workbench.selectedConversation.value = claimed;
+
+    await expect(workbench.createDraft()).rejects.toThrow(
+      "accepted response was lost",
+    );
+    const stored = testSessionStorage.getItem(PENDING_DRAFT_CREATE_STORAGE_KEY);
+    expect(stored?.length).toBeLessThanOrEqual(1024);
+    expect(stored).not.toContain("Grounded operator guidance");
+    expect(JSON.parse(stored || "{}")).toEqual({
+      schemaVersion: 1,
+      conversationId: claimed.id,
+      clientRequestId: "11111111-1111-4111-8111-111111111111",
+      originalAuthorizationVersion: 4,
+      state: "uncertain",
+      createdAt: expect.any(Number),
+    });
+
+    workbench.selectedConversation.value = {
+      ...claimed,
+      authorizationVersion: 5,
+    };
+    await expect(workbench.createDraft()).resolves.toEqual(
+      readyDraft("attempt-committed"),
+    );
+
+    expect(createDraft.mock.calls.map((call) => call[1])).toEqual([4, 4]);
+    expect(createDraft.mock.calls[1][2]).toBe(createDraft.mock.calls[0][2]);
+    expect(attempts.size).toBe(1);
+    expect(cryptoSpies.randomUUID).toHaveBeenCalledTimes(1);
+    expect(
+      testSessionStorage.getItem(PENDING_DRAFT_CREATE_STORAGE_KEY),
+    ).toBeNull();
+  });
+
+  it("restores a response-lost Draft create after recreating the composable", async () => {
+    const enabledIdentity: OperatorIdentity = {
+      ...identity,
+      capabilities: { ...identity.capabilities, "draft.generate": true },
+    };
+    const claimed = {
+      ...detail("conversation-1"),
+      mode: "HUMAN" as const,
+      assignedOperatorId: identity.id,
+      assignedOperatorName: identity.name,
+      authorizationVersion: 4,
+    };
+    const createDraft = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("connection closed after commit"))
+      .mockResolvedValueOnce({
+        attemptId: "attempt-restored",
+        state: "PENDING" as const,
+        authorizationVersion: 4,
+      });
+    const getDraftAttempt = vi.fn(async () => ({
+      attemptId: "attempt-restored",
+      state: "READY" as const,
+      stage: "FINALIZE" as const,
+      authorizationVersion: 4,
+      errorCode: null,
+      draft: readyDraft("attempt-restored"),
+    }));
+    const client = fakeClient({ createDraft, getDraftAttempt });
+    const cryptoSpies = installCrypto();
+    const first = useOperatorWorkbench(client);
+    first.operator.value = enabledIdentity;
+    first.selectedConversationId.value = claimed.id;
+    first.selectedConversation.value = claimed;
+
+    await expect(first.createDraft()).rejects.toThrow(
+      "connection closed after commit",
+    );
+    first.dispose();
+
+    const recreated = useOperatorWorkbench(client);
+    recreated.operator.value = enabledIdentity;
+    recreated.selectedConversationId.value = claimed.id;
+    recreated.selectedConversation.value = {
+      ...claimed,
+      authorizationVersion: 5,
+    };
+    await expect(recreated.createDraft()).resolves.toEqual(
+      readyDraft("attempt-restored"),
+    );
+
+    expect(createDraft.mock.calls.map((call) => call[1])).toEqual([4, 4]);
+    expect(createDraft.mock.calls[1][2]).toBe(createDraft.mock.calls[0][2]);
+    expect(cryptoSpies.randomUUID).toHaveBeenCalledTimes(1);
+    expect(
+      testSessionStorage.getItem(PENDING_DRAFT_CREATE_STORAGE_KEY),
+    ).toBeNull();
+  });
+
+  it("clears a pending Draft create only after a definitive version conflict", async () => {
+    const ids = [
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222",
+    ];
+    const enabledIdentity: OperatorIdentity = {
+      ...identity,
+      capabilities: { ...identity.capabilities, "draft.generate": true },
+    };
+    const claimed = {
+      ...detail("conversation-1"),
+      mode: "HUMAN" as const,
+      assignedOperatorId: identity.id,
+      assignedOperatorName: identity.name,
+      authorizationVersion: 4,
+    };
+    const createDraft = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("request submission unknown"))
+      .mockRejectedValueOnce(
+        new OperatorApiError(
+          "authorization changed",
+          "AUTHORIZATION_VERSION_CONFLICT",
+          409,
+          5,
+          true,
+        ),
+      )
+      .mockResolvedValueOnce({
+        attemptId: "attempt-new",
+        state: "PENDING" as const,
+        authorizationVersion: 5,
+      });
+    const getDraftAttempt = vi.fn(async () => ({
+      attemptId: "attempt-new",
+      state: "READY" as const,
+      stage: "FINALIZE" as const,
+      authorizationVersion: 5,
+      errorCode: null,
+      draft: { ...readyDraft("attempt-new"), authorizationVersion: 5 },
+    }));
+    const cryptoSpies = installCrypto(ids);
+    const workbench = useOperatorWorkbench(
+      fakeClient({ createDraft, getDraftAttempt }),
+    );
+    workbench.operator.value = enabledIdentity;
+    workbench.selectedConversationId.value = claimed.id;
+    workbench.selectedConversation.value = claimed;
+
+    await expect(workbench.createDraft()).rejects.toThrow(
+      "request submission unknown",
+    );
+    expect(
+      testSessionStorage.getItem(PENDING_DRAFT_CREATE_STORAGE_KEY),
+    ).not.toBeNull();
+    workbench.selectedConversation.value = {
+      ...claimed,
+      authorizationVersion: 5,
+    };
+    await expect(workbench.createDraft()).rejects.toMatchObject({
+      status: 409,
+      code: "AUTHORIZATION_VERSION_CONFLICT",
+    });
+    expect(createDraft.mock.calls.map((call) => call[1])).toEqual([4, 4]);
+    expect(
+      testSessionStorage.getItem(PENDING_DRAFT_CREATE_STORAGE_KEY),
+    ).toBeNull();
+
+    await expect(workbench.createDraft()).resolves.toEqual({
+      ...readyDraft("attempt-new"),
+      authorizationVersion: 5,
+    });
+    expect(createDraft.mock.calls[2][1]).toBe(5);
+    expect(createDraft.mock.calls[2][2]).toBe(ids[1]);
+    expect(cryptoSpies.randomUUID).toHaveBeenCalledTimes(2);
   });
 
   it("restores the latest READY Draft after page initialization", async () => {

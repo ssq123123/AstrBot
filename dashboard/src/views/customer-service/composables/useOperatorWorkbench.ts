@@ -26,12 +26,19 @@ function isAborted(error: unknown) {
 
 export const PENDING_SEND_STORAGE_KEY =
   "customer-service-operator-pending-send-v1";
+export const PENDING_DRAFT_CREATE_STORAGE_KEY =
+  "customer-service-operator-pending-draft-create-v1";
 const PENDING_SEND_TTL_MS = 30 * 60 * 1000;
 const PENDING_SEND_MAX_STORAGE_LENGTH = 1024;
+const PENDING_DRAFT_CREATE_TTL_MS = 30 * 60 * 1000;
+const PENDING_DRAFT_CREATE_MAX_STORAGE_LENGTH = 1024;
 const CLIENT_REQUEST_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CONTENT_DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 const DEFINITIVE_SEND_FAILURE_STATUSES = new Set([400, 401, 403, 409, 422]);
+const DEFINITIVE_DRAFT_CREATE_FAILURE_STATUSES = new Set([
+  400, 401, 403, 409, 422,
+]);
 const DRAFT_POLL_INTERVAL_MS = 1_000;
 const DRAFT_POLL_TIMEOUT_MS = 60_000;
 
@@ -42,6 +49,15 @@ interface PendingSendRequest {
   originalAuthorizationVersion: number;
   contentDigest: string;
   sourceDraftId?: string | null;
+  state: "uncertain";
+  createdAt: number;
+}
+
+interface PendingDraftCreateRequest {
+  schemaVersion: 1;
+  conversationId: string;
+  clientRequestId: string;
+  originalAuthorizationVersion: number;
   state: "uncertain";
   createdAt: number;
 }
@@ -57,6 +73,14 @@ function pendingSendStorage(): Storage | null {
 function removeStoredPendingSendRequest() {
   try {
     pendingSendStorage()?.removeItem(PENDING_SEND_STORAGE_KEY);
+  } catch {
+    // sessionStorage can be unavailable under restrictive browser policies.
+  }
+}
+
+function removeStoredPendingDraftCreateRequest() {
+  try {
+    pendingSendStorage()?.removeItem(PENDING_DRAFT_CREATE_STORAGE_KEY);
   } catch {
     // sessionStorage can be unavailable under restrictive browser policies.
   }
@@ -127,6 +151,55 @@ function restorePendingSendRequest(): PendingSendRequest | null {
   }
 }
 
+function isPendingDraftCreateRequest(
+  value: unknown,
+  now: number,
+): value is PendingDraftCreateRequest {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const candidate = value as Partial<PendingDraftCreateRequest>;
+  return (
+    Object.keys(candidate).length === 6 &&
+    candidate.schemaVersion === 1 &&
+    isBoundedCoordinate(candidate.conversationId, 128) &&
+    typeof candidate.clientRequestId === "string" &&
+    CLIENT_REQUEST_ID_PATTERN.test(candidate.clientRequestId) &&
+    Number.isSafeInteger(candidate.originalAuthorizationVersion) &&
+    Number(candidate.originalAuthorizationVersion) >= 1 &&
+    candidate.state === "uncertain" &&
+    Number.isSafeInteger(candidate.createdAt) &&
+    Number(candidate.createdAt) <= now + 60_000 &&
+    now - Number(candidate.createdAt) <= PENDING_DRAFT_CREATE_TTL_MS
+  );
+}
+
+function restorePendingDraftCreateRequest(): PendingDraftCreateRequest | null {
+  const storage = pendingSendStorage();
+  if (!storage) {
+    return null;
+  }
+  try {
+    const raw = storage.getItem(PENDING_DRAFT_CREATE_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    if (raw.length > PENDING_DRAFT_CREATE_MAX_STORAGE_LENGTH) {
+      removeStoredPendingDraftCreateRequest();
+      return null;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPendingDraftCreateRequest(parsed, Date.now())) {
+      removeStoredPendingDraftCreateRequest();
+      return null;
+    }
+    return parsed;
+  } catch {
+    removeStoredPendingDraftCreateRequest();
+    return null;
+  }
+}
+
 function storePendingSendRequest(pending: PendingSendRequest) {
   const raw = JSON.stringify(pending);
   if (raw.length > PENDING_SEND_MAX_STORAGE_LENGTH) {
@@ -139,6 +212,23 @@ function storePendingSendRequest(pending: PendingSendRequest) {
   try {
     storage.removeItem(PENDING_SEND_STORAGE_KEY);
     storage.setItem(PENDING_SEND_STORAGE_KEY, raw);
+  } catch {
+    // The in-memory pending identity remains authoritative for this page.
+  }
+}
+
+function storePendingDraftCreateRequest(pending: PendingDraftCreateRequest) {
+  const raw = JSON.stringify(pending);
+  if (raw.length > PENDING_DRAFT_CREATE_MAX_STORAGE_LENGTH) {
+    return;
+  }
+  const storage = pendingSendStorage();
+  if (!storage) {
+    return;
+  }
+  try {
+    storage.removeItem(PENDING_DRAFT_CREATE_STORAGE_KEY);
+    storage.setItem(PENDING_DRAFT_CREATE_STORAGE_KEY, raw);
   } catch {
     // The in-memory pending identity remains authoritative for this page.
   }
@@ -159,6 +249,14 @@ function isDefinitiveSendFailure(error: unknown) {
     error instanceof OperatorApiError &&
     error.responseReceived &&
     DEFINITIVE_SEND_FAILURE_STATUSES.has(error.status)
+  );
+}
+
+function isDefinitiveDraftCreateFailure(error: unknown) {
+  return (
+    error instanceof OperatorApiError &&
+    error.responseReceived &&
+    DEFINITIVE_DRAFT_CREATE_FAILURE_STATUSES.has(error.status)
   );
 }
 
@@ -215,6 +313,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   let eventRefreshTimer: number | null = null;
   let eventRefreshRunning = false;
   let pendingSendRequest = restorePendingSendRequest();
+  let pendingDraftCreateRequest = restorePendingDraftCreateRequest();
   const pendingEventConversations = new Set<string>();
 
   const isDemo = computed(() => client.mode === "demo");
@@ -687,12 +786,45 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
     draft.value = null;
     draftAttempt.value = null;
     try {
+      if (
+        pendingDraftCreateRequest &&
+        !isPendingDraftCreateRequest(pendingDraftCreateRequest, Date.now())
+      ) {
+        pendingDraftCreateRequest = null;
+        removeStoredPendingDraftCreateRequest();
+      }
+      if (
+        pendingDraftCreateRequest &&
+        pendingDraftCreateRequest.conversationId !== conversation.id
+      ) {
+        throw new OperatorApiError(
+          "Resolve the uncertain Draft request before generating for another conversation",
+          "DRAFT_CREATE_PENDING_OTHER_CONVERSATION",
+          409,
+          pendingDraftCreateRequest.originalAuthorizationVersion,
+          false,
+        );
+      }
+      if (!pendingDraftCreateRequest) {
+        pendingDraftCreateRequest = {
+          schemaVersion: 1,
+          conversationId: conversation.id,
+          clientRequestId: crypto.randomUUID(),
+          originalAuthorizationVersion: conversation.authorizationVersion,
+          state: "uncertain",
+          createdAt: Date.now(),
+        };
+        storePendingDraftCreateRequest(pendingDraftCreateRequest);
+      }
+      const request = pendingDraftCreateRequest;
       const accepted = await client.createDraft(
         conversation.id,
-        conversation.authorizationVersion,
-        crypto.randomUUID(),
+        request.originalAuthorizationVersion,
+        request.clientRequestId,
         controller.signal,
       );
+      pendingDraftCreateRequest = null;
+      removeStoredPendingDraftCreateRequest();
       if (
         sequence !== draftSequence ||
         selectedConversationId.value !== conversation.id
@@ -714,6 +846,12 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
         sequence,
         true,
       );
+    } catch (error) {
+      if (isDefinitiveDraftCreateFailure(error)) {
+        pendingDraftCreateRequest = null;
+        removeStoredPendingDraftCreateRequest();
+      }
+      throw error;
     } finally {
       if (sequence === draftSequence) {
         busyAction.value = null;
