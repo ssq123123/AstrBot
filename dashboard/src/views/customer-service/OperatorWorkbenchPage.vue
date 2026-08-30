@@ -18,8 +18,13 @@ const workbench = useOperatorWorkbench();
 const {
   operator,
   conversations,
+  conversationHasMore,
   selectedConversation,
   selectedConversationId,
+  messages,
+  messagesHaveMore,
+  messagesLoading,
+  draft,
   filter,
   search,
   loading,
@@ -34,7 +39,10 @@ const {
   canTakeover,
   canRelease,
   canSend,
+  canGenerateDraft,
+  canRetry,
   draftIsStale,
+  hasCapability,
 } = workbench;
 
 const composer = ref("");
@@ -73,17 +81,13 @@ const modePresentation = computed(() => {
   };
 });
 
-const canGenerateDraft = computed(
-  () =>
-    Boolean(selectedConversation.value) &&
-    selectedConversation.value?.mode !== "BOT" &&
-    !busyAction.value,
-);
-
 const composerDisabledReason = computed(() => {
   const conversation = selectedConversation.value;
   if (!conversation) {
     return tm("composer.noConversation");
+  }
+  if (!hasCapability("message.send")) {
+    return tm("capabilities.sendDisabled");
   }
   if (
     conversation.mode === "HUMAN" &&
@@ -142,6 +146,22 @@ async function runAction(
 async function reloadQueue() {
   try {
     await workbench.refreshConversations();
+  } catch (error) {
+    await handleActionError(error);
+  }
+}
+
+async function loadMoreQueue() {
+  try {
+    await workbench.loadMoreConversations();
+  } catch (error) {
+    await handleActionError(error);
+  }
+}
+
+async function loadOlderMessages() {
+  try {
+    await workbench.loadOlderMessages();
   } catch (error) {
     await handleActionError(error);
   }
@@ -207,12 +227,12 @@ async function generateDraft() {
 }
 
 function insertDraft() {
-  const draft = selectedConversation.value?.draft;
-  if (!draft) {
+  const currentDraft = draft.value;
+  if (!currentDraft) {
     return;
   }
-  composer.value = draft.content;
-  insertedDraftId.value = draft.id;
+  composer.value = currentDraft.content;
+  insertedDraftId.value = currentDraft.id;
   showFeedback(tm("feedback.draftInserted"), "info");
 }
 
@@ -232,12 +252,12 @@ async function sendComposer() {
 }
 
 async function adoptAndSend() {
-  const draft = selectedConversation.value?.draft;
-  if (!draft) {
+  const currentDraft = draft.value;
+  if (!currentDraft) {
     return;
   }
-  composer.value = draft.content;
-  insertedDraftId.value = draft.id;
+  composer.value = currentDraft.content;
+  insertedDraftId.value = currentDraft.id;
   await sendComposer();
 }
 
@@ -373,11 +393,13 @@ onBeforeUnmount(() => {
         :search="search"
         :loading="listLoading"
         :error="listError"
+        :has-more="conversationHasMore"
         class="queue-column"
         @update:filter="filter = $event"
         @update:search="search = $event"
         @select="requestConversationSelection"
         @refresh="reloadQueue"
+        @load-more="loadMoreQueue"
       />
 
       <main
@@ -412,7 +434,7 @@ onBeforeUnmount(() => {
                   </v-chip>
                 </div>
                 <span>
-                  {{ selectedConversation.queue }} ·
+                  {{ selectedConversation.queueName }} ·
                   {{ selectedConversation.customer.channelIdentity }}
                 </span>
               </div>
@@ -463,18 +485,23 @@ onBeforeUnmount(() => {
 
           <MessageTimeline
             :conversation-id="selectedConversation.id"
-            :messages="selectedConversation.messages"
+            :messages="messages"
             :loading="detailLoading"
+            :loading-older="messagesLoading"
+            :has-more="messagesHaveMore"
+            :can-retry="canRetry"
             :is-dark="customizer.isDark"
             @retry="retryMessage"
+            @load-older="loadOlderMessages"
           />
 
           <AiDraftPanel
-            :draft="selectedConversation.draft"
+            :draft="draft"
             :loading="busyAction === 'draft'"
             :stale="draftIsStale"
             :can-generate="canGenerateDraft"
             :can-use="canSend"
+            :enabled="hasCapability('draft.generate')"
             @generate="generateDraft"
             @insert="insertDraft"
             @send="adoptAndSend"

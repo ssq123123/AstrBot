@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import type { Conversation } from "@/api/customer-service/contracts";
+import type { ConversationDetail } from "@/api/customer-service/contracts";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 
 const props = defineProps<{
-  conversation: Conversation;
+  conversation: ConversationDetail;
 }>();
 
 const { locale } = useI18n();
@@ -69,7 +69,7 @@ function formatDateTime(value: string) {
       </div>
       <div>
         <span>{{ tm("context.queue") }}</span>
-        <strong>{{ conversation.queue }}</strong>
+        <strong>{{ conversation.queueName }}</strong>
       </div>
     </div>
 
@@ -177,21 +177,9 @@ function formatDateTime(value: string) {
         </v-window-item>
 
         <v-window-item value="audit">
-          <div v-if="!conversation.auditTrail.length" class="context-empty">
+          <div class="context-empty">
             <v-icon icon="mdi-shield-check-outline" size="28" />
             <span>{{ tm("context.noAudit") }}</span>
-          </div>
-          <div v-else class="audit-list">
-            <article v-for="item in conversation.auditTrail" :key="item.id">
-              <div class="audit-marker" />
-              <div>
-                <time :datetime="item.occurredAt">{{
-                  formatDateTime(item.occurredAt)
-                }}</time>
-                <strong>{{ item.action }}</strong>
-                <p>{{ item.actor }} · {{ item.detail }}</p>
-              </div>
-            </article>
           </div>
         </v-window-item>
       </v-window>

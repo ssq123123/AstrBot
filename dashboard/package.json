@@ -13,6 +13,7 @@
     "generate:api": "rm -rf src/api/generated/openapi-v1 src/api/generated/openapi-v1.ts && openapi-ts -i ../openspec/openapi-v1.yaml -o src/api/generated/openapi-v1 -c @hey-api/client-axios",
     "generate:docs:openapi": "uv run python ../docs/scripts/update_openapi_json.py",
     "typecheck": "vue-tsc --noEmit",
+    "test:customer-service": "vitest run src/api/customer-service src/views/customer-service/composables",
     "lint": "eslint . --ext .vue,.js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts --fix --ignore-path .gitignore"
   },
   "dependencies": {
@@ -69,6 +70,7 @@
     "sass-loader": "13.3.2",
     "subset-font": "^2.4.0",
     "typescript": "5.1.6",
+    "vitest": "3.2.4",
     "vite": "6.4.1",
     "vite-plugin-webfont-dl": "^3.12.0",
     "vue-cli-plugin-vuetify": "2.5.8",

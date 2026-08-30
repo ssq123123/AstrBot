@@ -1,16 +1,88 @@
 import {
   OperatorApiError,
+  type AiDraft,
   type ConnectionStatus,
-  type Conversation,
+  type ConversationDetail,
   type ConversationListQuery,
+  type ConversationMessage,
+  type ConversationSummary,
+  type CursorPage,
+  type MessageListQuery,
   type OperatorClient,
   type OperatorEvent,
+  type QueueSummary,
 } from "./contracts";
-import { createDemoConversations, demoOperator } from "./fixtures";
+import {
+  createDemoConversations,
+  demoOperator,
+  type DemoConversationRecord,
+} from "./fixtures";
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-const wait = (milliseconds: number) =>
-  new Promise((resolve) => window.setTimeout(resolve, milliseconds));
+
+function wait(milliseconds: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Request aborted", "AbortError"));
+      return;
+    }
+    const timer = window.setTimeout(resolve, milliseconds);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        window.clearTimeout(timer);
+        reject(new DOMException("Request aborted", "AbortError"));
+      },
+      { once: true },
+    );
+  });
+}
+
+function detail(record: DemoConversationRecord): ConversationDetail {
+  const {
+    messages: _messages,
+    draft: _draft,
+    auditTrail: _audit,
+    ...value
+  } = record;
+  return clone(value);
+}
+
+function summary(record: DemoConversationRecord): ConversationSummary {
+  return clone({
+    id: record.id,
+    accountId: record.accountId,
+    queueId: record.queueId,
+    customer: {
+      id: record.customer.id,
+      name: record.customer.name,
+      initials: record.customer.initials,
+      channel: record.customer.channel,
+      channelIdentity: record.customer.channelIdentity,
+    },
+    mode: record.mode,
+    assignedOperatorId: record.assignedOperatorId,
+    assignedOperatorName: record.assignedOperatorName,
+    authorizationVersion: record.authorizationVersion,
+    unreadCount: record.unreadCount,
+    waitStartedAt: record.waitStartedAt,
+    slaMinutes: record.slaMinutes,
+    updatedAt: record.updatedAt,
+    lastMessage: record.lastMessage,
+    tags: record.tags,
+  });
+}
+
+function cursorOffset(cursor: string | undefined, fallback: number): number {
+  if (!cursor) {
+    return fallback;
+  }
+  const match = /^demo:(\d+)$/.exec(cursor);
+  if (!match) {
+    throw new OperatorApiError("分页游标无效", "CURSOR_INVALID", 400);
+  }
+  return Number(match[1]);
+}
 
 export class DemoOperatorClient implements OperatorClient {
   readonly mode = "demo" as const;
@@ -18,78 +90,134 @@ export class DemoOperatorClient implements OperatorClient {
   private listeners = new Set<(event: OperatorEvent) => void>();
   private connectionListeners = new Set<(status: ConnectionStatus) => void>();
   private connected = true;
+  private eventId = 0;
 
-  async getMe() {
-    await wait(160);
+  async getMe(signal?: AbortSignal) {
+    await wait(160, signal);
     return clone(demoOperator);
   }
 
-  async listConversations(query: ConversationListQuery) {
-    await wait(220);
-    const search = query.search?.trim().toLocaleLowerCase() ?? "";
+  async listQueues(signal?: AbortSignal) {
+    await wait(160, signal);
     const now = Date.now();
-
-    return clone(
-      this.conversations
-        .filter((conversation) => {
-          if (query.filter === "pending") {
-            return conversation.mode === "PENDING_REVIEW";
-          }
-          if (query.filter === "unread") {
-            return conversation.unreadCount > 0;
-          }
-          if (query.filter === "mine") {
-            return conversation.assignedOperatorId === query.operatorId;
-          }
-          if (query.filter === "overdue") {
-            const waitedMinutes =
-              (now - new Date(conversation.waitStartedAt).getTime()) / 60_000;
-            return waitedMinutes > conversation.slaMinutes;
-          }
-          return true;
-        })
-        .filter((conversation) => {
-          if (!search) {
-            return true;
-          }
-          return [
-            conversation.id,
-            conversation.customer.name,
-            conversation.customer.channelIdentity,
-            conversation.lastMessage,
-            ...conversation.tags,
-          ].some((value) => value.toLocaleLowerCase().includes(search));
-        })
-        .sort(
-          (left, right) =>
-            new Date(right.updatedAt).getTime() -
-            new Date(left.updatedAt).getTime(),
-        ),
-    );
+    const queueMap = new Map<string, QueueSummary>();
+    for (const conversation of this.conversations) {
+      const queue = queueMap.get(conversation.queueId) || {
+        id: conversation.queueId,
+        accountId: conversation.accountId,
+        name: conversation.queueName,
+        pendingCount: 0,
+        unreadCount: 0,
+        overdueCount: 0,
+      };
+      if (conversation.mode === "PENDING_REVIEW") {
+        queue.pendingCount += 1;
+      }
+      if (conversation.unreadCount > 0) {
+        queue.unreadCount += 1;
+      }
+      const waitedMinutes =
+        (now - new Date(conversation.waitStartedAt).getTime()) / 60_000;
+      if (waitedMinutes > conversation.slaMinutes) {
+        queue.overdueCount += 1;
+      }
+      queueMap.set(queue.id, queue);
+    }
+    return clone([...queueMap.values()]);
   }
 
-  async getConversation(conversationId: string) {
-    await wait(120);
-    return clone(this.findConversation(conversationId));
+  async listConversations(query: ConversationListQuery) {
+    await wait(220, query.signal);
+    const search = query.search?.trim().toLocaleLowerCase() ?? "";
+    const now = Date.now();
+    const filtered = this.conversations
+      .filter(
+        (conversation) =>
+          !query.queueId || conversation.queueId === query.queueId,
+      )
+      .filter((conversation) => {
+        if (query.filter === "pending") {
+          return conversation.mode === "PENDING_REVIEW";
+        }
+        if (query.filter === "unread") {
+          return conversation.unreadCount > 0;
+        }
+        if (query.filter === "mine") {
+          return conversation.assignedOperatorId === demoOperator.id;
+        }
+        if (query.filter === "overdue") {
+          const waitedMinutes =
+            (now - new Date(conversation.waitStartedAt).getTime()) / 60_000;
+          return waitedMinutes > conversation.slaMinutes;
+        }
+        return true;
+      })
+      .filter((conversation) => {
+        if (!search) {
+          return true;
+        }
+        return [
+          conversation.id,
+          conversation.customer.name,
+          conversation.customer.channelIdentity,
+          conversation.lastMessage,
+          ...conversation.tags,
+        ].some((value) => value.toLocaleLowerCase().includes(search));
+      })
+      .sort(
+        (left, right) =>
+          new Date(right.updatedAt).getTime() -
+          new Date(left.updatedAt).getTime(),
+      );
+    const offset = cursorOffset(query.cursor, 0);
+    const limit = Math.min(Math.max(query.limit || 30, 1), 100);
+    const selected = filtered.slice(offset, offset + limit);
+    const hasMore = offset + selected.length < filtered.length;
+    return clone<CursorPage<ConversationSummary>>({
+      items: selected.map(summary),
+      nextCursor: hasMore ? `demo:${offset + selected.length}` : null,
+      hasMore,
+    });
+  }
+
+  async getConversation(conversationId: string, signal?: AbortSignal) {
+    await wait(120, signal);
+    return detail(this.findConversation(conversationId));
+  }
+
+  async listMessages(conversationId: string, query: MessageListQuery = {}) {
+    await wait(120, query.signal);
+    const conversation = this.findConversation(conversationId);
+    const end = cursorOffset(query.cursor, conversation.messages.length);
+    const limit = Math.min(Math.max(query.limit || 50, 1), 100);
+    const start = Math.max(0, end - limit);
+    return clone<CursorPage<ConversationMessage>>({
+      items: conversation.messages.slice(start, end),
+      nextCursor: start > 0 ? `demo:${start}` : null,
+      hasMore: start > 0,
+    });
   }
 
   async markRead(conversationId: string) {
     const conversation = this.findConversation(conversationId);
     if (conversation.unreadCount > 0) {
       conversation.unreadCount = 0;
-      this.emit("conversation.updated", conversation.id);
+      this.emit(conversation);
     }
-    return clone(conversation);
+    return detail(conversation);
   }
 
   async takeover(conversationId: string, authorizationVersion: number) {
     await wait(380);
     const conversation = this.findConversation(conversationId);
-    this.assertVersion(conversation, authorizationVersion);
     if (
-      conversation.assignedOperatorId &&
-      conversation.assignedOperatorId !== demoOperator.id
+      conversation.mode === "HUMAN" &&
+      conversation.assignedOperatorId === demoOperator.id
     ) {
+      return detail(conversation);
+    }
+    this.assertVersion(conversation, authorizationVersion);
+    if (conversation.assignedOperatorId) {
       throw new OperatorApiError(
         `会话已由 ${conversation.assignedOperatorName} 接管`,
         "CONVERSATION_ALREADY_ASSIGNED",
@@ -117,8 +245,8 @@ export class DemoOperatorClient implements OperatorClient {
       detail: `切换至 HUMAN，authorization_version=${conversation.authorizationVersion}`,
       occurredAt: conversation.updatedAt,
     });
-    this.emit("conversation.updated", conversation.id);
-    return clone(conversation);
+    this.emit(conversation);
+    return detail(conversation);
   }
 
   async release(conversationId: string, authorizationVersion: number) {
@@ -134,34 +262,37 @@ export class DemoOperatorClient implements OperatorClient {
       );
     }
 
-    conversation.mode = "BOT";
+    conversation.mode = "PENDING_REVIEW";
     conversation.assignedOperatorId = null;
     conversation.assignedOperatorName = null;
     conversation.authorizationVersion += 1;
-    conversation.updatedAt = new Date().toISOString();
+    conversation.waitStartedAt = new Date().toISOString();
+    conversation.updatedAt = conversation.waitStartedAt;
     conversation.messages.push({
       id: crypto.randomUUID(),
       author: "system",
       authorName: "系统",
-      content: `${demoOperator.name} 已释放会话，机器人恢复处理。`,
+      content: `${demoOperator.name} 已释放会话，返回待人工确认。`,
       createdAt: conversation.updatedAt,
     });
     conversation.auditTrail.unshift({
       id: crypto.randomUUID(),
       actor: demoOperator.name,
       action: "释放会话",
-      detail: `切换至 BOT，authorization_version=${conversation.authorizationVersion}`,
+      detail: `切换至 PENDING_REVIEW，authorization_version=${conversation.authorizationVersion}`,
       occurredAt: conversation.updatedAt,
     });
-    this.emit("conversation.updated", conversation.id);
-    return clone(conversation);
+    this.emit(conversation);
+    return detail(conversation);
   }
 
-  async createDraft(conversationId: string, authorizationVersion: number) {
+  async createDraft(
+    conversationId: string,
+    authorizationVersion: number,
+  ): Promise<AiDraft> {
     await wait(720);
     const conversation = this.findConversation(conversationId);
     this.assertVersion(conversation, authorizationVersion);
-
     conversation.draft = {
       id: crypto.randomUUID(),
       content:
@@ -181,19 +312,13 @@ export class DemoOperatorClient implements OperatorClient {
           excerpt:
             "重复支付须先核验渠道流水，不得在核验完成前承诺固定到账日期。",
         },
-        {
-          id: "citation-tone-guide",
-          title: "高情绪客户沟通指引",
-          source: "WeKnora / 客服话术库",
-          excerpt: "先确认问题与影响，再说明当前动作、下一次反馈节点和责任人。",
-        },
       ],
       authorizationVersion: conversation.authorizationVersion,
       createdAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
     };
-    this.emit("draft.updated", conversation.id);
-    return clone(conversation);
+    this.emit(conversation);
+    return clone(conversation.draft);
   }
 
   async sendMessage(
@@ -201,7 +326,7 @@ export class DemoOperatorClient implements OperatorClient {
     content: string,
     authorizationVersion: number,
     draftId?: string,
-  ) {
+  ): Promise<void> {
     const conversation = this.findConversation(conversationId);
     this.assertVersion(conversation, authorizationVersion);
     if (
@@ -228,7 +353,6 @@ export class DemoOperatorClient implements OperatorClient {
         conversation.authorizationVersion,
       );
     }
-
     const messageId = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     conversation.messages.push({
@@ -241,8 +365,7 @@ export class DemoOperatorClient implements OperatorClient {
     });
     conversation.lastMessage = content.trim();
     conversation.updatedAt = createdAt;
-    this.emit("message.updated", conversation.id);
-
+    this.emit(conversation);
     await wait(680);
     const message = conversation.messages.find((item) => item.id === messageId);
     if (message) {
@@ -254,18 +377,10 @@ export class DemoOperatorClient implements OperatorClient {
       }
     }
     conversation.draft = null;
-    conversation.auditTrail.unshift({
-      id: crypto.randomUUID(),
-      actor: demoOperator.name,
-      action: "人工发送",
-      detail: `消息 ${messageId} 已通过 Customer Service 授权链路处理`,
-      occurredAt: new Date().toISOString(),
-    });
-    this.emit("message.updated", conversation.id);
-    return clone(conversation);
+    this.emit(conversation);
   }
 
-  async retryMessage(messageId: string) {
+  async retryMessage(messageId: string): Promise<void> {
     const conversation = this.conversations.find((item) =>
       item.messages.some((message) => message.id === messageId),
     );
@@ -280,14 +395,12 @@ export class DemoOperatorClient implements OperatorClient {
         409,
       );
     }
-
     message.status = "sending";
     message.failureReason = undefined;
-    this.emit("message.updated", conversation.id);
+    this.emit(conversation);
     await wait(620);
     message.status = "sent";
-    this.emit("message.updated", conversation.id);
-    return clone(conversation);
+    this.emit(conversation);
   }
 
   subscribe(
@@ -324,7 +437,7 @@ export class DemoOperatorClient implements OperatorClient {
   }
 
   private assertVersion(
-    conversation: Conversation,
+    conversation: DemoConversationRecord,
     authorizationVersion: number,
   ) {
     if (conversation.authorizationVersion !== authorizationVersion) {
@@ -337,12 +450,20 @@ export class DemoOperatorClient implements OperatorClient {
     }
   }
 
-  private emit(type: OperatorEvent["type"], conversationId: string) {
+  private emit(conversation: DemoConversationRecord) {
     if (!this.connected) {
       return;
     }
+    this.eventId += 1;
+    const event: OperatorEvent = {
+      id: String(this.eventId),
+      type: "conversation.updated",
+      conversationId: conversation.id,
+      authorizationVersion: conversation.authorizationVersion,
+      occurredAt: new Date().toISOString(),
+    };
     for (const listener of this.listeners) {
-      listener({ type, conversationId });
+      listener(event);
     }
   }
 }
