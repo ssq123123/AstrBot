@@ -79,7 +79,44 @@ describe("HttpOperatorClient", () => {
     });
   });
 
-  it("rejects disabled draft, send, and retry locally with zero HTTP calls", async () => {
+  it("posts the exact Operator send body and returns HTTP 202 business state", async () => {
+    storage.set(OPERATOR_TOKEN_STORAGE_KEY, "operator-token");
+    mock
+      .onPost("/api/operator/v1/conversations/conversation-1/messages")
+      .reply(202, {
+        requestId: "request-1",
+        authorizationVersion: 5,
+        message: {
+          id: "message-1",
+          author: "operator",
+          authorName: "Operator",
+          content: " exact text ",
+          createdAt: "2026-08-30T00:00:00Z",
+          status: "queued",
+        },
+      });
+    const client = new HttpOperatorClient();
+
+    const result = await client.sendMessage(
+      "conversation-1",
+      " exact text ",
+      4,
+      "11111111-1111-4111-8111-111111111111",
+    );
+
+    expect(result.requestId).toBe("request-1");
+    expect(result.message.status).toBe("queued");
+    expect(JSON.parse(mock.history.post[0].data)).toEqual({
+      content: " exact text ",
+      authorization_version: 4,
+      client_request_id: "11111111-1111-4111-8111-111111111111",
+    });
+    expect(mock.history.post[0].headers?.Authorization).toBe(
+      "Bearer operator-token",
+    );
+  });
+
+  it("rejects disabled draft and retry locally with zero HTTP calls", async () => {
     storage.set(OPERATOR_TOKEN_STORAGE_KEY, "operator-token");
     const client = new HttpOperatorClient();
 
@@ -88,9 +125,6 @@ describe("HttpOperatorClient", () => {
         code: "CAPABILITY_DISABLED",
       },
     );
-    await expect(
-      client.sendMessage("conversation-1", "text", 1),
-    ).rejects.toMatchObject({ code: "CAPABILITY_DISABLED" });
     await expect(client.retryMessage("message-1")).rejects.toMatchObject({
       code: "CAPABILITY_DISABLED",
     });
