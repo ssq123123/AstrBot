@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import os
 import re
 import secrets
@@ -43,8 +44,21 @@ _TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
 _VISIBLE_ID_PATTERN = re.compile(r"^[\x21-\x7e]{1,128}$")
 _DIGEST_PATTERN = re.compile(r"^sha-256:[A-Za-z0-9_-]{43}$")
 
+_GENERATION_LOG_LEVELS = {
+    "astrbot": logging.INFO,
+    "openai": logging.WARNING,
+    "httpx": logging.WARNING,
+    "httpcore": logging.WARNING,
+}
+
 BoundedId = Annotated[str, Field(min_length=1, max_length=128)]
 RiskCode = Annotated[str, Field(min_length=1, max_length=128)]
+
+
+def _configure_generation_logging() -> None:
+    """Keep model payloads and completions out of generation-only process logs."""
+    for logger_name, level in _GENERATION_LOG_LEVELS.items():
+        logging.getLogger(logger_name).setLevel(level)
 
 
 @dataclass(frozen=True, slots=True)
@@ -528,6 +542,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     Args:
         argv: Optional command-line arguments for tests.
     """
+    _configure_generation_logging()
     parser = argparse.ArgumentParser(
         description="Run the AstrBot Customer Service Generation Worker."
     )

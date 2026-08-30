@@ -528,6 +528,12 @@ class ProviderOpenAIOfficial(Provider):
             )
         payloads["messages"] = final
 
+    def _client_for_request_attempts(self, request_max_retries: int | None):
+        """Disable SDK retries when the caller explicitly requests one attempt."""
+        if request_max_retries == 1:
+            return self.client.with_options(max_retries=0)
+        return self.client
+
     async def _query(
         self,
         payloads: dict,
@@ -569,9 +575,10 @@ class ProviderOpenAIOfficial(Provider):
 
         self._sanitize_assistant_messages(payloads)
 
+        request_client = self._client_for_request_attempts(request_max_retries)
         completion = await retry_provider_request(
             "OpenAI",
-            lambda: self.client.chat.completions.create(
+            lambda: request_client.chat.completions.create(
                 **payloads,
                 stream=False,
                 extra_body=extra_body,
@@ -627,9 +634,10 @@ class ProviderOpenAIOfficial(Provider):
 
         self._sanitize_assistant_messages(payloads)
 
+        request_client = self._client_for_request_attempts(request_max_retries)
         stream = await retry_provider_request(
             "OpenAI",
-            lambda: self.client.chat.completions.create(
+            lambda: request_client.chat.completions.create(
                 **payloads,
                 stream=True,
                 extra_body=extra_body,
@@ -1226,7 +1234,7 @@ class ProviderOpenAIOfficial(Provider):
             payloads["tool_choice"] = tool_choice
 
         llm_response = None
-        max_retries = 10
+        max_retries = 1 if request_max_retries == 1 else 10
         available_api_keys = self.api_keys.copy()
         chosen_key = random.choice(available_api_keys)
         image_fallback_used = False
@@ -1302,7 +1310,7 @@ class ProviderOpenAIOfficial(Provider):
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 
-        max_retries = 10
+        max_retries = 1 if request_max_retries == 1 else 10
         available_api_keys = self.api_keys.copy()
         chosen_key = random.choice(available_api_keys)
         image_fallback_used = False

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -15,6 +16,7 @@ from astrbot.core.customer_service_generation import (
     GENERATION_READY_PATH,
     GENERATION_SCOPE,
     GenerationWorkerSettings,
+    _configure_generation_logging,
     create_generation_app,
 )
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
@@ -117,6 +119,28 @@ def _completion(
         usage=TokenUsage(input_other=10, input_cached=2, output=5),
         **kwargs,
     )
+
+
+def test_generation_only_logging_suppresses_sensitive_debug() -> None:
+    logger_names = ("astrbot", "openai", "httpx", "httpcore")
+    loggers = {name: logging.getLogger(name) for name in logger_names}
+    previous_levels = {name: logger.level for name, logger in loggers.items()}
+    root_level = logging.getLogger().level
+    try:
+        for logger in loggers.values():
+            logger.setLevel(logging.DEBUG)
+
+        _configure_generation_logging()
+
+        assert loggers["astrbot"].level == logging.INFO
+        assert not loggers["astrbot"].isEnabledFor(logging.DEBUG)
+        for name in ("openai", "httpx", "httpcore"):
+            assert loggers[name].level == logging.WARNING
+            assert not loggers[name].isEnabledFor(logging.INFO)
+        assert logging.getLogger().level == root_level
+    finally:
+        for name, level in previous_levels.items():
+            loggers[name].setLevel(level)
 
 
 def test_authenticated_readiness_is_bounded_and_never_calls_provider() -> None:
