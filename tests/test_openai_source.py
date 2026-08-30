@@ -249,6 +249,61 @@ async def test_text_chat_passes_request_max_retries_to_query():
 
 
 @pytest.mark.asyncio
+async def test_text_chat_accepts_successful_single_attempt():
+    calls = 0
+    expected = LLMResponse(role="assistant", completion_text="ok")
+    provider = ProviderOpenAIOfficial.__new__(ProviderOpenAIOfficial)
+    provider.api_keys = ["test-key"]
+    provider.client = SimpleNamespace(api_key=None)
+
+    async def fake_prepare_chat_payload(*args, **kwargs):
+        return {"messages": [], "model": "gpt-4o-mini"}, []
+
+    async def fake_query(payloads, func_tool, *, request_max_retries=None):
+        nonlocal calls
+        calls += 1
+        return expected
+
+    provider._prepare_chat_payload = fake_prepare_chat_payload
+    provider._query = fake_query
+
+    result = await provider.text_chat(prompt="hello", request_max_retries=1)
+
+    assert result is expected
+    assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_text_chat_stream_accepts_successful_single_attempt():
+    calls = 0
+    expected = LLMResponse(role="assistant", completion_text="ok", is_chunk=True)
+    provider = ProviderOpenAIOfficial.__new__(ProviderOpenAIOfficial)
+    provider.api_keys = ["test-key"]
+    provider.client = SimpleNamespace(api_key=None)
+
+    async def fake_prepare_chat_payload(*args, **kwargs):
+        return {"messages": [], "model": "gpt-4o-mini"}, []
+
+    async def fake_query_stream(payloads, func_tool, *, request_max_retries=None):
+        nonlocal calls
+        calls += 1
+        yield expected
+
+    provider._prepare_chat_payload = fake_prepare_chat_payload
+    provider._query_stream = fake_query_stream
+
+    results = [
+        response
+        async for response in provider.text_chat_stream(
+            prompt="hello", request_max_retries=1
+        )
+    ]
+
+    assert results == [expected]
+    assert calls == 1
+
+
+@pytest.mark.asyncio
 async def test_single_attempt_disables_openai_sdk_retries_for_503():
     calls = 0
 
