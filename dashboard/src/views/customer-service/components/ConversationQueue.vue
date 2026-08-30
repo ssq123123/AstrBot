@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type {
-  Conversation,
+  ConversationSummary,
   ConversationFilter,
   ConversationMode,
 } from "@/api/customer-service/contracts";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 
 const props = defineProps<{
-  conversations: Conversation[];
+  conversations: ConversationSummary[];
   selectedId: string | null;
   filter: ConversationFilter;
   search: string;
   loading: boolean;
   error: string | null;
+  hasMore: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -21,6 +22,7 @@ const emit = defineEmits<{
   "update:search": [value: string];
   select: [conversationId: string];
   refresh: [];
+  loadMore: [];
 }>();
 
 const { locale } = useI18n();
@@ -65,7 +67,7 @@ const modePresentation = computed<
   HUMAN: { label: tm("modes.human"), color: "success" },
 }));
 
-function waitedMinutes(conversation: Conversation) {
+function waitedMinutes(conversation: ConversationSummary) {
   return Math.max(
     0,
     Math.floor(
@@ -74,11 +76,11 @@ function waitedMinutes(conversation: Conversation) {
   );
 }
 
-function isOverdue(conversation: Conversation) {
+function isOverdue(conversation: ConversationSummary) {
   return waitedMinutes(conversation) > conversation.slaMinutes;
 }
 
-function formatWait(conversation: Conversation) {
+function formatWait(conversation: ConversationSummary) {
   const minutes = waitedMinutes(conversation);
   if (minutes < 60) {
     return tm("queue.waitMinutes", { count: minutes });
@@ -258,6 +260,16 @@ onBeforeUnmount(() => {
           </span>
         </div>
       </button>
+      <div v-if="hasMore && conversations.length" class="queue-load-more">
+        <v-btn
+          size="small"
+          variant="text"
+          :loading="loading"
+          @click="emit('loadMore')"
+        >
+          {{ tm("queue.loadMore") }}
+        </v-btn>
+      </div>
     </div>
   </aside>
 </template>
@@ -359,6 +371,12 @@ onBeforeUnmount(() => {
 .queue-skeleton {
   padding: 6px 12px;
   border-bottom: 1px solid rgba(var(--v-border-color), 0.38);
+}
+
+.queue-load-more {
+  display: flex;
+  justify-content: center;
+  padding: 9px;
 }
 
 .queue-empty {

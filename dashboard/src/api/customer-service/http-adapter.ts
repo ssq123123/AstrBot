@@ -1,29 +1,46 @@
-import type { AxiosError, AxiosResponse } from "axios";
+import axios, { type AxiosError, type AxiosRequestConfig } from "axios";
 import { EventSourcePolyfill } from "event-source-polyfill";
-import { httpClient } from "@/api/http";
 import {
   OperatorApiError,
+  type AiDraft,
   type ConnectionStatus,
-  type Conversation,
+  type ConversationDetail,
   type ConversationListQuery,
+  type ConversationMessage,
+  type ConversationSummary,
+  type CursorPage,
+  type MessageListQuery,
   type OperatorClient,
   type OperatorEvent,
   type OperatorIdentity,
+  type QueueSummary,
 } from "./contracts";
 
 const API_PREFIX = "/api/operator/v1";
+export const OPERATOR_TOKEN_STORAGE_KEY = "customer-service-operator-token";
 
-function unwrap<T>(response: AxiosResponse): T {
-  const payload = response.data as T | { data: T };
-  if (
-    payload &&
-    typeof payload === "object" &&
-    "data" in payload &&
-    (payload as { data: T }).data !== undefined
-  ) {
-    return (payload as { data: T }).data;
+export const operatorHttpClient = axios.create({
+  headers: { Accept: "application/json" },
+  maxRedirects: 0,
+});
+
+function operatorToken(): string | null {
+  return localStorage.getItem(OPERATOR_TOKEN_STORAGE_KEY);
+}
+
+function requestConfig(signal?: AbortSignal): AxiosRequestConfig {
+  const token = operatorToken();
+  if (!token) {
+    throw new OperatorApiError(
+      "缺少 Customer Service 坐席身份令牌",
+      "OPERATOR_TOKEN_MISSING",
+      401,
+    );
   }
-  return payload as T;
+  return {
+    signal,
+    headers: { Authorization: `Bearer ${token}` },
+  };
 }
 
 function normalizeError(error: unknown): OperatorApiError {
@@ -43,12 +60,36 @@ function normalizeError(error: unknown): OperatorApiError {
   );
 }
 
+function capabilityDisabled(capability: string): never {
+  throw new OperatorApiError(
+    `当前 Customer Service 未启用 ${capability}`,
+    "CAPABILITY_DISABLED",
+    403,
+  );
+}
+
 export class HttpOperatorClient implements OperatorClient {
   readonly mode = "http" as const;
 
-  async getMe() {
+  async getMe(signal?: AbortSignal) {
     try {
-      return unwrap<OperatorIdentity>(await httpClient.get(`${API_PREFIX}/me`));
+      const response = await operatorHttpClient.get<OperatorIdentity>(
+        `${API_PREFIX}/me`,
+        requestConfig(signal),
+      );
+      return response.data;
+    } catch (error) {
+      throw normalizeError(error);
+    }
+  }
+
+  async listQueues(signal?: AbortSignal) {
+    try {
+      const response = await operatorHttpClient.get<QueueSummary[]>(
+        `${API_PREFIX}/queues`,
+        requestConfig(signal),
+      );
+      return response.data;
     } catch (error) {
       throw normalizeError(error);
     }
@@ -56,24 +97,54 @@ export class HttpOperatorClient implements OperatorClient {
 
   async listConversations(query: ConversationListQuery) {
     try {
-      return unwrap<Conversation[]>(
-        await httpClient.get(`${API_PREFIX}/conversations`, {
-          params: {
-            filter: query.filter,
-            search: query.search || undefined,
-          },
-        }),
-      );
+      const response = await operatorHttpClient.get<
+        CursorPage<ConversationSummary>
+      >(`${API_PREFIX}/conversations`, {
+        ...requestConfig(query.signal),
+        params: {
+          queue_id: query.queueId,
+          filter: query.filter,
+          search: query.search || undefined,
+          cursor: query.cursor,
+          limit: query.limit,
+        },
+      });
+      return response.data;
     } catch (error) {
       throw normalizeError(error);
     }
   }
 
-  async getConversation(conversationId: string) {
+  async getConversation(conversationId: string, signal?: AbortSignal) {
     try {
-      return unwrap<Conversation>(
-        await httpClient.get(`${API_PREFIX}/conversations/${conversationId}`),
+      const response = await operatorHttpClient.get<ConversationDetail>(
+        `${API_PREFIX}/conversations/${encodeURIComponent(conversationId)}`,
+        requestConfig(signal),
       );
+      return response.data;
+    } catch (error) {
+      throw normalizeError(error);
+    }
+  }
+
+  async listMessages(conversationId: string, query: MessageListQuery = {}) {
+    try {
+      const response = await operatorHttpClient.get<
+        CursorPage<ConversationMessage>
+      >(
+        `${API_PREFIX}/conversations/${encodeURIComponent(
+          conversationId,
+        )}/messages`,
+        {
+          ...requestConfig(query.signal),
+          params: {
+            cursor: query.cursor,
+            before: query.before,
+            limit: query.limit,
+          },
+        },
+      );
+      return response.data;
     } catch (error) {
       throw normalizeError(error);
     }
@@ -81,11 +152,14 @@ export class HttpOperatorClient implements OperatorClient {
 
   async markRead(conversationId: string) {
     try {
-      return unwrap<Conversation>(
-        await httpClient.post(
-          `${API_PREFIX}/conversations/${conversationId}/read`,
-        ),
+      const response = await operatorHttpClient.post<ConversationDetail>(
+        `${API_PREFIX}/conversations/${encodeURIComponent(
+          conversationId,
+        )}/read`,
+        undefined,
+        requestConfig(),
       );
+      return response.data;
     } catch (error) {
       throw normalizeError(error);
     }
@@ -93,12 +167,14 @@ export class HttpOperatorClient implements OperatorClient {
 
   async takeover(conversationId: string, authorizationVersion: number) {
     try {
-      return unwrap<Conversation>(
-        await httpClient.post(
-          `${API_PREFIX}/conversations/${conversationId}/takeover`,
-          { authorization_version: authorizationVersion },
-        ),
+      const response = await operatorHttpClient.post<ConversationDetail>(
+        `${API_PREFIX}/conversations/${encodeURIComponent(
+          conversationId,
+        )}/takeover`,
+        { authorization_version: authorizationVersion },
+        requestConfig(),
       );
+      return response.data;
     } catch (error) {
       throw normalizeError(error);
     }
@@ -106,81 +182,73 @@ export class HttpOperatorClient implements OperatorClient {
 
   async release(conversationId: string, authorizationVersion: number) {
     try {
-      return unwrap<Conversation>(
-        await httpClient.post(
-          `${API_PREFIX}/conversations/${conversationId}/release`,
-          { authorization_version: authorizationVersion },
-        ),
+      const response = await operatorHttpClient.post<ConversationDetail>(
+        `${API_PREFIX}/conversations/${encodeURIComponent(
+          conversationId,
+        )}/release`,
+        { authorization_version: authorizationVersion },
+        requestConfig(),
       );
+      return response.data;
     } catch (error) {
       throw normalizeError(error);
     }
   }
 
-  async createDraft(conversationId: string, authorizationVersion: number) {
-    try {
-      return unwrap<Conversation>(
-        await httpClient.post(
-          `${API_PREFIX}/conversations/${conversationId}/drafts`,
-          { authorization_version: authorizationVersion },
-        ),
-      );
-    } catch (error) {
-      throw normalizeError(error);
-    }
+  async createDraft(
+    _conversationId: string,
+    _authorizationVersion: number,
+  ): Promise<AiDraft> {
+    return capabilityDisabled("draft.generate");
   }
 
   async sendMessage(
-    conversationId: string,
-    content: string,
-    authorizationVersion: number,
-    draftId?: string,
-  ) {
-    try {
-      return unwrap<Conversation>(
-        await httpClient.post(
-          `${API_PREFIX}/conversations/${conversationId}/messages`,
-          {
-            content,
-            draft_id: draftId,
-            authorization_version: authorizationVersion,
-          },
-        ),
-      );
-    } catch (error) {
-      throw normalizeError(error);
-    }
+    _conversationId: string,
+    _content: string,
+    _authorizationVersion: number,
+    _draftId?: string,
+  ): Promise<void> {
+    return capabilityDisabled("message.send");
   }
 
-  async retryMessage(messageId: string) {
-    try {
-      return unwrap<Conversation>(
-        await httpClient.post(`${API_PREFIX}/messages/${messageId}/retry`),
-      );
-    } catch (error) {
-      throw normalizeError(error);
-    }
+  async retryMessage(_messageId: string): Promise<void> {
+    return capabilityDisabled("message.retry");
   }
 
   subscribe(
     onEvent: (event: OperatorEvent) => void,
     onConnectionChange: (status: ConnectionStatus) => void,
   ) {
-    const token = localStorage.getItem("token");
+    const token = operatorToken();
+    if (!token) {
+      onConnectionChange("disconnected");
+      return () => undefined;
+    }
     const eventSource = new EventSourcePolyfill(`${API_PREFIX}/events`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      headers: { Authorization: `Bearer ${token}` },
       heartbeatTimeout: 60_000,
     });
     onConnectionChange("connecting");
     eventSource.onopen = () => onConnectionChange("connected");
     eventSource.onerror = () => onConnectionChange("disconnected");
-    eventSource.onmessage = (message: MessageEvent<string>) => {
+    const handleEvent = (message: Event) => {
       try {
-        onEvent(JSON.parse(message.data) as OperatorEvent);
+        onEvent(
+          JSON.parse((message as MessageEvent<string>).data) as OperatorEvent,
+        );
       } catch (error) {
         console.error("Failed to parse Customer Service event:", error);
       }
     };
-    return () => eventSource.close();
+    const eventTarget = eventSource as unknown as Pick<
+      EventTarget,
+      "addEventListener" | "removeEventListener"
+    >;
+    eventTarget.addEventListener("conversation.updated", handleEvent);
+    eventSource.onmessage = handleEvent;
+    return () => {
+      eventTarget.removeEventListener("conversation.updated", handleEvent);
+      eventSource.close();
+    };
   }
 }

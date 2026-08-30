@@ -7,6 +7,16 @@ export type ConversationFilter =
   | "mine"
   | "overdue";
 
+export type OperatorRole = "operator" | "supervisor" | "admin";
+
+export type OperatorCapability =
+  | "conversation.read"
+  | "conversation.takeover"
+  | "conversation.release"
+  | "message.send"
+  | "draft.generate"
+  | "message.retry";
+
 export type MessageAuthor = "customer" | "bot" | "operator" | "system";
 
 export type MessageDeliveryStatus = "sending" | "sent" | "failed";
@@ -16,7 +26,94 @@ export type ConnectionStatus = "connecting" | "connected" | "disconnected";
 export interface OperatorIdentity {
   id: string;
   name: string;
-  role: string;
+  role: OperatorRole;
+  capabilities: Record<OperatorCapability, boolean>;
+  accessibleQueues: string[];
+}
+
+export interface QueueSummary {
+  id: string;
+  accountId: string;
+  name: string;
+  pendingCount: number;
+  unreadCount: number;
+  overdueCount: number;
+}
+
+export interface CustomerSummary {
+  id: string;
+  name: string;
+  initials: string;
+  channel: string;
+  channelIdentity: string;
+}
+
+export interface ConversationSummary {
+  id: string;
+  accountId: string;
+  queueId: string;
+  customer: CustomerSummary;
+  mode: ConversationMode;
+  assignedOperatorId: string | null;
+  assignedOperatorName: string | null;
+  authorizationVersion: number;
+  unreadCount: number;
+  waitStartedAt: string;
+  slaMinutes: number;
+  updatedAt: string;
+  lastMessage: string;
+  tags: string[];
+}
+
+export interface CustomerHistoryItem {
+  id: string;
+  topic: string;
+  resolution: string;
+  occurredAt: string;
+}
+
+export interface CustomerContext extends CustomerSummary {
+  tier: string;
+  location: string;
+  summary: string;
+  tags: string[];
+  riskFlags: string[];
+  businessFacts: Array<{ label: string; value: string }>;
+  history: CustomerHistoryItem[];
+}
+
+export interface ConversationDetail {
+  id: string;
+  accountId: string;
+  queueId: string;
+  queueName: string;
+  customer: CustomerContext;
+  mode: ConversationMode;
+  assignedOperatorId: string | null;
+  assignedOperatorName: string | null;
+  authorizationVersion: number;
+  unreadCount: number;
+  waitStartedAt: string;
+  slaMinutes: number;
+  updatedAt: string;
+  lastMessage: string;
+  tags: string[];
+}
+
+export interface CursorPage<T> {
+  items: T[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
+export interface ConversationMessage {
+  id: string;
+  author: MessageAuthor;
+  authorName: string;
+  content: string;
+  createdAt: string;
+  status?: MessageDeliveryStatus | null;
+  failureReason?: string | null;
 }
 
 export interface KnowledgeCitation {
@@ -39,23 +136,6 @@ export interface AiDraft {
   expiresAt: string;
 }
 
-export interface ConversationMessage {
-  id: string;
-  author: MessageAuthor;
-  authorName: string;
-  content: string;
-  createdAt: string;
-  status?: MessageDeliveryStatus;
-  failureReason?: string;
-}
-
-export interface CustomerHistoryItem {
-  id: string;
-  topic: string;
-  resolution: string;
-  occurredAt: string;
-}
-
 export interface AuditEvent {
   id: string;
   actor: string;
@@ -64,76 +144,65 @@ export interface AuditEvent {
   occurredAt: string;
 }
 
-export interface CustomerContext {
-  id: string;
-  name: string;
-  initials: string;
-  channel: string;
-  channelIdentity: string;
-  tier: string;
-  location: string;
-  summary: string;
-  tags: string[];
-  riskFlags: string[];
-  businessFacts: Array<{ label: string; value: string }>;
-  history: CustomerHistoryItem[];
-}
-
-export interface Conversation {
-  id: string;
-  customer: CustomerContext;
-  queue: string;
-  mode: ConversationMode;
-  assignedOperatorId: string | null;
-  assignedOperatorName: string | null;
-  authorizationVersion: number;
-  unreadCount: number;
-  waitStartedAt: string;
-  slaMinutes: number;
-  updatedAt: string;
-  lastMessage: string;
-  tags: string[];
-  messages: ConversationMessage[];
-  draft: AiDraft | null;
-  auditTrail: AuditEvent[];
-}
-
 export interface ConversationListQuery {
+  queueId?: string;
   filter: ConversationFilter;
   search?: string;
-  operatorId?: string;
+  cursor?: string;
+  limit?: number;
+  signal?: AbortSignal;
+}
+
+export interface MessageListQuery {
+  cursor?: string;
+  before?: string;
+  limit?: number;
+  signal?: AbortSignal;
 }
 
 export interface OperatorEvent {
-  type: "conversation.updated" | "message.updated" | "draft.updated";
+  id: string;
+  type: "conversation.updated";
   conversationId: string;
+  authorizationVersion: number;
+  occurredAt: string;
 }
 
 export interface OperatorClient {
   readonly mode: "demo" | "http";
-  getMe(): Promise<OperatorIdentity>;
-  listConversations(query: ConversationListQuery): Promise<Conversation[]>;
-  getConversation(conversationId: string): Promise<Conversation>;
-  markRead(conversationId: string): Promise<Conversation>;
+  getMe(signal?: AbortSignal): Promise<OperatorIdentity>;
+  listQueues(signal?: AbortSignal): Promise<QueueSummary[]>;
+  listConversations(
+    query: ConversationListQuery,
+  ): Promise<CursorPage<ConversationSummary>>;
+  getConversation(
+    conversationId: string,
+    signal?: AbortSignal,
+  ): Promise<ConversationDetail>;
+  listMessages(
+    conversationId: string,
+    query?: MessageListQuery,
+  ): Promise<CursorPage<ConversationMessage>>;
+  markRead(conversationId: string): Promise<ConversationDetail>;
   takeover(
     conversationId: string,
     authorizationVersion: number,
-  ): Promise<Conversation>;
+  ): Promise<ConversationDetail>;
   release(
     conversationId: string,
     authorizationVersion: number,
-  ): Promise<Conversation>;
+  ): Promise<ConversationDetail>;
   createDraft(
     conversationId: string,
     authorizationVersion: number,
-  ): Promise<Conversation>;
+  ): Promise<AiDraft>;
   sendMessage(
     conversationId: string,
     content: string,
     authorizationVersion: number,
     draftId?: string,
-  ): Promise<Conversation>;
-  retryMessage(messageId: string): Promise<Conversation>;
+  ): Promise<void>;
+  retryMessage(messageId: string): Promise<void>;
   subscribe(
     onEvent: (event: OperatorEvent) => void,
     onConnectionChange: (status: ConnectionStatus) => void,

@@ -12,11 +12,15 @@ const props = defineProps<{
   conversationId: string;
   messages: ConversationMessage[];
   loading: boolean;
+  loadingOlder: boolean;
+  hasMore: boolean;
+  canRetry: boolean;
   isDark: boolean;
 }>();
 
 const emit = defineEmits<{
   retry: [messageId: string];
+  loadOlder: [];
 }>();
 
 registerChatMarkdownComponents();
@@ -27,6 +31,8 @@ const scrollContainer = ref<HTMLElement | null>(null);
 const isNearBottom = ref(true);
 const hasNewMessages = ref(false);
 const customMarkdownTags = CHAT_MARKDOWN_CUSTOM_TAGS;
+let restoringOlderMessages = false;
+let heightBeforeOlderMessages = 0;
 
 const messageSignature = computed(() =>
   props.messages.map((message) => `${message.id}:${message.status}`).join("|"),
@@ -69,6 +75,12 @@ function onScroll() {
   }
 }
 
+function requestOlderMessages() {
+  heightBeforeOlderMessages = scrollContainer.value?.scrollHeight || 0;
+  restoringOlderMessages = true;
+  emit("loadOlder");
+}
+
 async function scrollToBottom(behavior: ScrollBehavior = "smooth") {
   await nextTick();
   scrollContainer.value?.scrollTo({
@@ -85,6 +97,16 @@ watch(
 );
 
 watch(messageSignature, (_, previous) => {
+  if (restoringOlderMessages) {
+    nextTick(() => {
+      const element = scrollContainer.value;
+      if (element) {
+        element.scrollTop += element.scrollHeight - heightBeforeOlderMessages;
+      }
+      restoringOlderMessages = false;
+    });
+    return;
+  }
   if (!previous || isNearBottom.value) {
     scrollToBottom(previous ? "smooth" : "auto");
   } else {
@@ -111,91 +133,109 @@ watch(messageSignature, (_, previous) => {
         </div>
       </template>
 
-      <div v-else-if="!messages.length" class="timeline-empty">
+      <div v-else-if="hasMore" class="older-message-action">
+        <v-btn
+          size="small"
+          variant="text"
+          prepend-icon="mdi-history"
+          :loading="loadingOlder"
+          @click="requestOlderMessages"
+        >
+          {{ tm("timeline.loadOlder") }}
+        </v-btn>
+      </div>
+
+      <div v-if="!loading && !messages.length" class="timeline-empty">
         <v-icon icon="mdi-message-text-clock-outline" size="34" />
         <strong>{{ tm("timeline.emptyTitle") }}</strong>
         <span>{{ tm("timeline.emptyDescription") }}</span>
       </div>
 
-      <template v-for="(message, index) in messages" v-else :key="message.id">
-        <div v-if="shouldShowDate(index)" class="date-divider">
-          <span>{{ formatDate(message.createdAt) }}</span>
-        </div>
-
-        <div v-if="message.author === 'system'" class="system-event">
-          <v-icon icon="mdi-shield-check-outline" size="14" />
-          <span>{{ message.content }}</span>
-          <time :datetime="message.createdAt">{{
-            formatTime(message.createdAt)
-          }}</time>
-        </div>
-
-        <article
-          v-else
-          class="message-row"
-          :class="`message-row--${message.author}`"
-        >
-          <v-avatar
-            v-if="message.author !== 'operator'"
-            size="30"
-            :color="message.author === 'bot' ? 'info' : 'primary'"
-            variant="tonal"
-            class="message-avatar"
-          >
-            <v-icon
-              v-if="message.author === 'bot'"
-              icon="mdi-creation-outline"
-              size="17"
-            />
-            <span v-else>{{ message.authorName.slice(0, 1) }}</span>
-          </v-avatar>
-
-          <div class="message-content-wrap">
-            <div class="message-author-line">
-              <strong>{{ message.authorName }}</strong>
-              <time :datetime="message.createdAt">
-                {{ formatTime(message.createdAt) }}
-              </time>
-            </div>
-            <div class="message-bubble">
-              <MarkdownMessagePart
-                :content="message.content"
-                :refs="null"
-                :is-dark="isDark"
-                :custom-html-tags="customMarkdownTags"
-              />
-            </div>
-            <div v-if="message.author === 'operator'" class="delivery-status">
-              <template v-if="message.status === 'sending'">
-                <v-progress-circular indeterminate size="12" width="2" />
-                <span>{{ tm("timeline.status.sending") }}</span>
-              </template>
-              <template v-else-if="message.status === 'sent'">
-                <v-icon icon="mdi-check-all" size="14" color="success" />
-                <span>{{ tm("timeline.status.sent") }}</span>
-              </template>
-              <template v-else-if="message.status === 'failed'">
-                <v-icon
-                  icon="mdi-alert-circle-outline"
-                  size="14"
-                  color="error"
-                />
-                <span class="text-error">
-                  {{ message.failureReason || tm("timeline.status.failed") }}
-                </span>
-                <v-btn
-                  size="x-small"
-                  variant="text"
-                  color="error"
-                  class="retry-button"
-                  @click="emit('retry', message.id)"
-                >
-                  {{ tm("timeline.retry") }}
-                </v-btn>
-              </template>
-            </div>
+      <template v-if="!loading && messages.length">
+        <template v-for="(message, index) in messages" :key="message.id">
+          <div v-if="shouldShowDate(index)" class="date-divider">
+            <span>{{ formatDate(message.createdAt) }}</span>
           </div>
-        </article>
+
+          <div v-if="message.author === 'system'" class="system-event">
+            <v-icon icon="mdi-shield-check-outline" size="14" />
+            <span>{{ message.content }}</span>
+            <time :datetime="message.createdAt">{{
+              formatTime(message.createdAt)
+            }}</time>
+          </div>
+
+          <article
+            v-else
+            class="message-row"
+            :class="`message-row--${message.author}`"
+          >
+            <v-avatar
+              v-if="message.author !== 'operator'"
+              size="30"
+              :color="message.author === 'bot' ? 'info' : 'primary'"
+              variant="tonal"
+              class="message-avatar"
+            >
+              <v-icon
+                v-if="message.author === 'bot'"
+                icon="mdi-creation-outline"
+                size="17"
+              />
+              <span v-else>{{ message.authorName.slice(0, 1) }}</span>
+            </v-avatar>
+
+            <div class="message-content-wrap">
+              <div class="message-author-line">
+                <strong>{{ message.authorName }}</strong>
+                <time :datetime="message.createdAt">
+                  {{ formatTime(message.createdAt) }}
+                </time>
+              </div>
+              <div class="message-bubble">
+                <MarkdownMessagePart
+                  :content="message.content"
+                  :refs="null"
+                  :is-dark="isDark"
+                  :custom-html-tags="customMarkdownTags"
+                />
+              </div>
+              <div v-if="message.author === 'operator'" class="delivery-status">
+                <template v-if="message.status === 'sending'">
+                  <v-progress-circular indeterminate size="12" width="2" />
+                  <span>{{ tm("timeline.status.sending") }}</span>
+                </template>
+                <template v-else-if="message.status === 'sent'">
+                  <v-icon icon="mdi-check-all" size="14" color="success" />
+                  <span>{{ tm("timeline.status.sent") }}</span>
+                </template>
+                <template v-else-if="message.status === 'failed'">
+                  <v-icon
+                    icon="mdi-alert-circle-outline"
+                    size="14"
+                    color="error"
+                  />
+                  <span class="text-error">
+                    {{ message.failureReason || tm("timeline.status.failed") }}
+                  </span>
+                  <v-btn
+                    size="x-small"
+                    variant="text"
+                    color="error"
+                    class="retry-button"
+                    :disabled="!canRetry"
+                    :title="
+                      !canRetry ? tm('capabilities.retryDisabled') : undefined
+                    "
+                    @click="emit('retry', message.id)"
+                  >
+                    {{ tm("timeline.retry") }}
+                  </v-btn>
+                </template>
+              </div>
+            </div>
+          </article>
+        </template>
       </template>
     </div>
 
@@ -241,6 +281,12 @@ watch(messageSignature, (_, previous) => {
 
 .message-skeleton {
   margin-bottom: 14px;
+}
+
+.older-message-action {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 10px;
 }
 
 .timeline-empty {

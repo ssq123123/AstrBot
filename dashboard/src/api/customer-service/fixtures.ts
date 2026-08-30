@@ -1,4 +1,16 @@
-import type { Conversation, OperatorIdentity } from "./contracts";
+import type {
+  AiDraft,
+  AuditEvent,
+  ConversationDetail,
+  ConversationMessage,
+  OperatorIdentity,
+} from "./contracts";
+
+export interface DemoConversationRecord extends ConversationDetail {
+  messages: ConversationMessage[];
+  draft: AiDraft | null;
+  auditTrail: AuditEvent[];
+}
 
 const minutesAgo = (minutes: number) =>
   new Date(Date.now() - minutes * 60_000).toISOString();
@@ -9,13 +21,32 @@ const daysAgo = (days: number) =>
 export const demoOperator: OperatorIdentity = {
   id: "operator-lin",
   name: "林晓",
-  role: "高级坐席",
+  role: "operator",
+  capabilities: {
+    "conversation.read": true,
+    "conversation.takeover": true,
+    "conversation.release": true,
+    "message.send": true,
+    "draft.generate": true,
+    "message.retry": true,
+  },
+  accessibleQueues: [
+    "queue-after-sales-priority",
+    "queue-installation",
+    "queue-pre-sales",
+    "queue-enterprise",
+    "queue-technical-support",
+    "queue-after-sales-standard",
+  ],
 };
 
-export function createDemoConversations(): Conversation[] {
+export function createDemoConversations(): DemoConversationRecord[] {
   return [
     {
       id: "conv-20260829-001",
+      accountId: "demo-account",
+      queueId: "queue-after-sales-priority",
+      queueName: "售后优先队列",
       customer: {
         id: "customer-wang",
         name: "王女士",
@@ -48,7 +79,6 @@ export function createDemoConversations(): Conversation[] {
           },
         ],
       },
-      queue: "售后优先队列",
       mode: "PENDING_REVIEW",
       assignedOperatorId: null,
       assignedOperatorName: null,
@@ -111,6 +141,9 @@ export function createDemoConversations(): Conversation[] {
     },
     {
       id: "conv-20260829-002",
+      accountId: "demo-account",
+      queueId: "queue-installation",
+      queueName: "安装服务队列",
       customer: {
         id: "customer-zhou",
         name: "周先生",
@@ -129,7 +162,6 @@ export function createDemoConversations(): Conversation[] {
         ],
         history: [],
       },
-      queue: "安装服务队列",
       mode: "HUMAN",
       assignedOperatorId: demoOperator.id,
       assignedOperatorName: demoOperator.name,
@@ -186,6 +218,9 @@ export function createDemoConversations(): Conversation[] {
     },
     {
       id: "conv-20260829-003",
+      accountId: "demo-account",
+      queueId: "queue-pre-sales",
+      queueName: "售前咨询队列",
       customer: {
         id: "customer-liu",
         name: "刘小姐",
@@ -203,7 +238,6 @@ export function createDemoConversations(): Conversation[] {
         ],
         history: [],
       },
-      queue: "售前咨询队列",
       mode: "BOT",
       assignedOperatorId: null,
       assignedOperatorName: null,
@@ -244,6 +278,9 @@ export function createDemoConversations(): Conversation[] {
     },
     {
       id: "conv-20260829-004",
+      accountId: "demo-account",
+      queueId: "queue-enterprise",
+      queueName: "企业客户队列",
       customer: {
         id: "customer-chen",
         name: "陈先生",
@@ -262,7 +299,6 @@ export function createDemoConversations(): Conversation[] {
         ],
         history: [],
       },
-      queue: "企业客户队列",
       mode: "PENDING_REVIEW",
       assignedOperatorId: null,
       assignedOperatorName: null,
@@ -287,6 +323,9 @@ export function createDemoConversations(): Conversation[] {
     },
     {
       id: "conv-20260829-005",
+      accountId: "demo-account",
+      queueId: "queue-technical-support",
+      queueName: "技术支持队列",
       customer: {
         id: "customer-sun",
         name: "孙女士",
@@ -301,7 +340,6 @@ export function createDemoConversations(): Conversation[] {
         businessFacts: [{ label: "设备序列号", value: "LK-PRO-88210" }],
         history: [],
       },
-      queue: "技术支持队列",
       mode: "HUMAN",
       assignedOperatorId: "operator-he",
       assignedOperatorName: "何宇",
@@ -326,6 +364,9 @@ export function createDemoConversations(): Conversation[] {
     },
     {
       id: "conv-20260829-006",
+      accountId: "demo-account",
+      queueId: "queue-after-sales-standard",
+      queueName: "售后普通队列",
       customer: {
         id: "customer-zhao",
         name: "赵先生",
@@ -340,7 +381,6 @@ export function createDemoConversations(): Conversation[] {
         businessFacts: [{ label: "订单号", value: "SO-240825-1190" }],
         history: [],
       },
-      queue: "售后普通队列",
       mode: "BOT",
       assignedOperatorId: null,
       assignedOperatorName: null,

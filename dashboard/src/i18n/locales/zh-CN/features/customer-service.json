@@ -22,6 +22,7 @@
     "eyebrow": "Live Queues",
     "title": "会话队列",
     "refresh": "刷新队列",
+    "loadMore": "加载更多会话",
     "searchPlaceholder": "搜索客户、消息或会话 ID",
     "filtersLabel": "会话筛选",
     "filters": {
@@ -45,6 +46,7 @@
     "emptyTitle": "尚无消息",
     "emptyDescription": "客户或系统产生新消息后会显示在这里。",
     "newMessages": "查看新消息",
+    "loadOlder": "加载更早消息",
     "retry": "重试",
     "status": {
       "sending": "发送中",
@@ -84,6 +86,11 @@
       "为了准确处理，请补充订单号或服务单号。"
     ]
   },
+  "capabilities": {
+    "draftDisabled": "本轮后端未启用 AI Draft，不会发送生成请求。",
+    "sendDisabled": "本轮后端未启用人工真实发送，不会提交发送请求。",
+    "retryDisabled": "本轮后端未启用消息重试，不会提交重试请求。"
+  },
   "context": {
     "eyebrow": "Customer 360",
     "title": "客户上下文",
@@ -107,7 +114,7 @@
   },
   "actions": {
     "takeover": "人工接管",
-    "release": "释放给机器人"
+    "release": "释放并返回待确认"
   },
   "dialogs": {
     "dirty": {
@@ -118,14 +125,14 @@
     },
     "release": {
       "title": "释放当前会话？",
-      "description": "释放后会话切回 BOT 模式，当前授权版本将更新，已有 AI 建议会失效。",
+      "description": "释放后会话返回待人工确认，当前授权版本将更新，已有 AI 建议会失效。",
       "cancel": "取消",
       "confirm": "确认释放"
     }
   },
   "feedback": {
     "takeoverSuccess": "已接管会话",
-    "releaseSuccess": "会话已释放给机器人",
+    "releaseSuccess": "会话已释放并返回待人工确认",
     "draftReady": "AI 建议已生成",
     "draftInserted": "建议已插入输入框，可继续编辑",
     "messageSent": "消息已提交到 Customer Service 发送链路",

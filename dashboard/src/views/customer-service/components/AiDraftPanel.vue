@@ -9,6 +9,7 @@ const props = defineProps<{
   stale: boolean;
   canGenerate: boolean;
   canUse: boolean;
+  enabled: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -80,6 +81,7 @@ function formatCreatedAt(value: string) {
           color="primary"
           :loading="loading"
           :disabled="!canGenerate"
+          :title="!enabled ? tm('capabilities.draftDisabled') : undefined"
           :prepend-icon="draft ? 'mdi-refresh' : 'mdi-creation-outline'"
           @click="emit('generate')"
         >
@@ -87,6 +89,11 @@ function formatCreatedAt(value: string) {
         </v-btn>
       </div>
     </header>
+
+    <div v-if="!enabled" class="draft-capability-note">
+      <v-icon icon="mdi-information-outline" size="15" />
+      <span>{{ tm("capabilities.draftDisabled") }}</span>
+    </div>
 
     <v-alert
       v-if="stale"
@@ -246,6 +253,15 @@ function formatCreatedAt(value: string) {
 
 .draft-stale-alert {
   margin: 0 14px 10px;
+}
+
+.draft-capability-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px 10px 55px;
+  color: rgba(var(--v-theme-on-surface), 0.56);
+  font-size: 0.7rem;
 }
 
 .draft-body {
