@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { AiDraft } from "@/api/customer-service/contracts";
+import type { AiDraft, DraftAttempt } from "@/api/customer-service/contracts";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 
 const props = defineProps<{
   draft: AiDraft | null;
+  attempt: DraftAttempt | null;
   loading: boolean;
   stale: boolean;
   canGenerate: boolean;
-  canUse: boolean;
+  canInsert: boolean;
+  canSend: boolean;
   enabled: boolean;
 }>();
 
@@ -30,6 +32,60 @@ const riskPresentation = computed(() => {
   }[risk];
 });
 
+const groundingPresentation = computed(() => {
+  const grounding = props.draft?.groundingStatus ?? "ungrounded";
+  return {
+    grounded: { label: tm("draft.grounding.grounded"), color: "success" },
+    partial: { label: tm("draft.grounding.partial"), color: "warning" },
+    ungrounded: { label: tm("draft.grounding.ungrounded"), color: "error" },
+  }[grounding];
+});
+
+const lifecyclePresentation = computed(() => {
+  const attempt = props.attempt;
+  if (!attempt) {
+    return { label: tm("draft.states.idle"), color: "info" };
+  }
+  if (attempt.state === "PENDING" || attempt.state === "CLAIMED") {
+    return { label: tm("draft.states.retrieving"), color: "info" };
+  }
+  if (attempt.state === "IN_FLIGHT") {
+    return { label: tm("draft.states.generating"), color: "info" };
+  }
+  if (attempt.state === "READY") {
+    return { label: tm("draft.states.ready"), color: "success" };
+  }
+  if (attempt.state === "UNKNOWN") {
+    return { label: tm("draft.states.unknown"), color: "warning" };
+  }
+  if (attempt.state === "STALE") {
+    return { label: tm("draft.states.stale"), color: "warning" };
+  }
+  return {
+    label:
+      attempt.stage === "RETRIEVAL"
+        ? tm("draft.states.retrievalFailed")
+        : tm("draft.states.generationFailed"),
+    color: "error",
+  };
+});
+
+const terminalMessage = computed(() => {
+  if (props.attempt?.state === "UNKNOWN") {
+    return tm("draft.unknown");
+  }
+  if (props.attempt?.state === "FAILED") {
+    return props.attempt.stage === "RETRIEVAL"
+      ? tm("draft.retrievalFailed")
+      : tm("draft.generationFailed");
+  }
+  return null;
+});
+
+function riskCodeLabel(code: string) {
+  return tm(`draft.riskCodes.${code}`);
+}
+
 function formatCreatedAt(value: string) {
   return new Intl.DateTimeFormat(locale.value, {
     hour: "2-digit",
@@ -50,7 +106,7 @@ function formatCreatedAt(value: string) {
           <div class="draft-title">{{ tm("draft.title") }}</div>
           <div class="draft-subtitle">
             {{
-              draft ? tm("draft.groundedSubtitle") : tm("draft.emptySubtitle")
+              draft ? tm("draft.groundedSubtitle") : lifecyclePresentation.label
             }}
           </div>
         </div>
@@ -64,17 +120,25 @@ function formatCreatedAt(value: string) {
           >
             {{ riskPresentation.label }}
           </v-chip>
-          <v-chip size="x-small" variant="outlined">
-            {{
-              tm("draft.confidence", {
-                count: Math.round(draft.confidence * 100),
-              })
-            }}
+          <v-chip
+            size="x-small"
+            variant="outlined"
+            :color="groundingPresentation.color"
+          >
+            {{ groundingPresentation.label }}
           </v-chip>
           <time :datetime="draft.createdAt">{{
             formatCreatedAt(draft.createdAt)
           }}</time>
         </template>
+        <v-chip
+          v-else-if="attempt"
+          size="x-small"
+          variant="tonal"
+          :color="lifecyclePresentation.color"
+        >
+          {{ lifecyclePresentation.label }}
+        </v-chip>
         <v-btn
           size="small"
           variant="tonal"
@@ -82,10 +146,12 @@ function formatCreatedAt(value: string) {
           :loading="loading"
           :disabled="!canGenerate"
           :title="!enabled ? tm('capabilities.draftDisabled') : undefined"
-          :prepend-icon="draft ? 'mdi-refresh' : 'mdi-creation-outline'"
+          :prepend-icon="
+            draft || attempt ? 'mdi-refresh' : 'mdi-creation-outline'
+          "
           @click="emit('generate')"
         >
-          {{ draft ? tm("draft.regenerate") : tm("draft.generate") }}
+          {{ draft || attempt ? tm("draft.regenerate") : tm("draft.generate") }}
         </v-btn>
       </div>
     </header>
@@ -103,6 +169,16 @@ function formatCreatedAt(value: string) {
       class="draft-stale-alert"
     >
       {{ tm("draft.stale") }}
+    </v-alert>
+
+    <v-alert
+      v-else-if="terminalMessage"
+      :type="attempt?.state === 'UNKNOWN' ? 'warning' : 'error'"
+      variant="tonal"
+      density="compact"
+      class="draft-stale-alert"
+    >
+      {{ terminalMessage }}
     </v-alert>
 
     <div v-if="draft" class="draft-body">
@@ -123,23 +199,32 @@ function formatCreatedAt(value: string) {
             <v-list density="compact" lines="three">
               <v-list-item
                 v-for="citation in draft.citations"
-                :key="citation.id"
+                :key="citation.refId"
               >
                 <template #prepend>
                   <v-avatar size="28" color="primary" variant="tonal">
                     <v-icon icon="mdi-text-box-check-outline" size="16" />
                   </v-avatar>
                 </template>
-                <v-list-item-title>{{ citation.title }}</v-list-item-title>
+                <v-list-item-title>{{
+                  citation.sourceTitle
+                }}</v-list-item-title>
                 <v-list-item-subtitle>
-                  {{ citation.excerpt }}
+                  {{ citation.snippet }}
                 </v-list-item-subtitle>
-                <div class="citation-source">{{ citation.source }}</div>
+                <div class="citation-source">
+                  {{
+                    tm("draft.citationMeta", {
+                      rank: citation.rank,
+                      score: citation.score.toFixed(3),
+                    })
+                  }}
+                </div>
               </v-list-item>
             </v-list>
           </v-card>
         </v-menu>
-        <v-tooltip v-if="draft.riskReasons.length" location="top">
+        <v-tooltip v-if="draft.riskCodes.length" location="top">
           <template #activator="{ props: tooltipProps }">
             <v-btn
               v-bind="tooltipProps"
@@ -148,17 +233,17 @@ function formatCreatedAt(value: string) {
               color="warning"
               prepend-icon="mdi-shield-alert-outline"
             >
-              {{ tm("draft.riskNotes", { count: draft.riskReasons.length }) }}
+              {{ tm("draft.riskNotes", { count: draft.riskCodes.length }) }}
             </v-btn>
           </template>
-          <span>{{ draft.riskReasons.join("；") }}</span>
+          <span>{{ draft.riskCodes.map(riskCodeLabel).join("; ") }}</span>
         </v-tooltip>
       </div>
       <div class="draft-actions">
         <v-btn
           size="small"
           variant="outlined"
-          :disabled="!canUse || stale"
+          :disabled="!canInsert || stale"
           prepend-icon="mdi-arrow-down-bold-box-outline"
           @click="emit('insert')"
         >
@@ -168,7 +253,7 @@ function formatCreatedAt(value: string) {
           size="small"
           color="primary"
           variant="flat"
-          :disabled="!canUse || stale"
+          :disabled="!canSend || stale"
           prepend-icon="mdi-send-check-outline"
           @click="emit('send')"
         >
@@ -242,6 +327,8 @@ function formatCreatedAt(value: string) {
 
 .draft-header-actions {
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
 }
 
@@ -275,6 +362,7 @@ function formatCreatedAt(value: string) {
   display: -webkit-box;
   margin: 0;
   overflow: hidden;
+  overflow-wrap: anywhere;
   color: rgba(var(--v-theme-on-surface), 0.84);
   font-size: 0.77rem;
   line-height: 1.6;
@@ -292,6 +380,7 @@ function formatCreatedAt(value: string) {
   grid-row: 1;
   align-self: start;
   gap: 7px;
+  flex-wrap: wrap;
 }
 
 .citation-source {
@@ -317,6 +406,11 @@ function formatCreatedAt(value: string) {
   .draft-actions {
     grid-column: 1;
     grid-row: auto;
+  }
+
+  .draft-evidence {
+    min-width: 0;
+    flex-wrap: wrap;
   }
 }
 </style>

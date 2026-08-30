@@ -64,12 +64,40 @@
     "groundedSubtitle": "建议已关联知识依据，发送前仍需坐席确认",
     "generate": "生成建议",
     "regenerate": "重新生成",
-    "confidence": "置信度 {count}%",
     "citations": "{count} 条知识引用",
     "riskNotes": "{count} 项风险提示",
+    "citationMeta": "排序 {rank} · 相关度 {score}",
     "insert": "插入输入框",
     "adoptAndSend": "采用并发送",
     "stale": "会话授权版本已变化，这条建议已经过期。请重新生成后再使用。",
+    "unknown": "生成结果未知，旧 Attempt 不会再次调用模型。请明确点击重新生成。",
+    "retrievalFailed": "知识检索失败，未创建可用建议。",
+    "generationFailed": "建议生成失败，未创建可用建议。",
+    "states": {
+      "idle": "由 Customer Service 编排知识检索与生成",
+      "retrieving": "正在检索知识",
+      "generating": "正在生成建议",
+      "ready": "建议已就绪",
+      "retrievalFailed": "知识检索失败",
+      "generationFailed": "生成失败",
+      "unknown": "生成结果未知",
+      "stale": "建议已过期"
+    },
+    "grounding": {
+      "grounded": "知识已支撑",
+      "partial": "部分支撑",
+      "ungrounded": "无知识支撑"
+    },
+    "riskCodes": {
+      "NO_KNOWLEDGE_SUPPORT": "没有知识依据",
+      "KNOWLEDGE_COVERAGE_PARTIAL": "知识覆盖不完整",
+      "KNOWLEDGE_RESULTS_TRUNCATED": "知识结果已裁剪",
+      "CONFLICTING_KNOWLEDGE": "知识内容存在冲突",
+      "POLICY_UNCERTAIN": "政策适用性不确定",
+      "SENSITIVE_PROMISE": "可能包含敏感承诺",
+      "CUSTOMER_IDENTITY_UNVERIFIED": "客户身份尚未核验",
+      "GENERATION_OUTPUT_INVALID": "模型输出无效"
+    },
     "risk": {
       "low": "低风险",
       "medium": "需复核",

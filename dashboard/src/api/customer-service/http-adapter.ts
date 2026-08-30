@@ -2,13 +2,14 @@ import axios, { type AxiosError, type AxiosRequestConfig } from "axios";
 import { EventSourcePolyfill } from "event-source-polyfill";
 import {
   OperatorApiError,
-  type AiDraft,
   type ConnectionStatus,
   type ConversationDetail,
   type ConversationListQuery,
   type ConversationMessage,
   type ConversationSummary,
   type CursorPage,
+  type CreateDraftAccepted,
+  type DraftAttempt,
   type MessageListQuery,
   type OperatorClient,
   type OperatorEvent,
@@ -198,10 +199,68 @@ export class HttpOperatorClient implements OperatorClient {
   }
 
   async createDraft(
-    _conversationId: string,
-    _authorizationVersion: number,
-  ): Promise<AiDraft> {
-    return capabilityDisabled("draft.generate");
+    conversationId: string,
+    authorizationVersion: number,
+    clientRequestId: string,
+    signal?: AbortSignal,
+  ): Promise<CreateDraftAccepted> {
+    try {
+      const response = await operatorHttpClient.post<CreateDraftAccepted>(
+        `${API_PREFIX}/conversations/${encodeURIComponent(
+          conversationId,
+        )}/drafts`,
+        {
+          authorization_version: authorizationVersion,
+          client_request_id: clientRequestId,
+        },
+        requestConfig(signal),
+      );
+      if (response.status !== 202) {
+        throw new OperatorApiError(
+          "Customer Service 未接受 Draft 请求",
+          "DRAFT_NOT_ACCEPTED",
+          response.status,
+        );
+      }
+      return response.data;
+    } catch (error) {
+      throw normalizeError(error);
+    }
+  }
+
+  async getDraftAttempt(
+    conversationId: string,
+    attemptId: string,
+    signal?: AbortSignal,
+  ): Promise<DraftAttempt> {
+    try {
+      const response = await operatorHttpClient.get<DraftAttempt>(
+        `${API_PREFIX}/conversations/${encodeURIComponent(
+          conversationId,
+        )}/drafts/${encodeURIComponent(attemptId)}`,
+        requestConfig(signal),
+      );
+      return response.data;
+    } catch (error) {
+      throw normalizeError(error);
+    }
+  }
+
+  async getLatestDraftAttempt(
+    conversationId: string,
+    signal?: AbortSignal,
+  ): Promise<DraftAttempt> {
+    try {
+      const response = await operatorHttpClient.get<DraftAttempt>(
+        `${API_PREFIX}/conversations/${encodeURIComponent(
+          conversationId,
+        )}/drafts/latest`,
+        requestConfig(signal),
+      );
+      return response.data;
+    } catch (error) {
+      throw normalizeError(error);
+    }
   }
 
   async sendMessage(

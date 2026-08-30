@@ -131,23 +131,55 @@ export interface SendMessageAccepted {
 }
 
 export interface KnowledgeCitation {
-  id: string;
-  title: string;
-  source: string;
-  excerpt: string;
-  url?: string;
+  refId: string;
+  knowledgeBaseId: string;
+  knowledgeId: string;
+  chunkId: string;
+  sourceTitle: string;
+  snippet: string;
+  score: number;
+  rank: number;
+  retrievedAt: string;
 }
 
+export type DraftGroundingStatus = "grounded" | "partial" | "ungrounded";
+export type DraftRiskLevel = "low" | "medium" | "high";
+export type DraftAttemptState =
+  | "PENDING"
+  | "CLAIMED"
+  | "IN_FLIGHT"
+  | "READY"
+  | "FAILED"
+  | "UNKNOWN"
+  | "STALE";
+export type DraftAttemptStage = "RETRIEVAL" | "GENERATION" | "FINALIZE";
+
 export interface AiDraft {
-  id: string;
+  draftId: string;
+  attemptId: string;
   content: string;
-  confidence: number;
-  risk: "low" | "medium" | "high";
-  riskReasons: string[];
+  groundingStatus: DraftGroundingStatus;
+  risk: DraftRiskLevel;
+  riskCodes: string[];
+  usedRefIds: string[];
   citations: KnowledgeCitation[];
   authorizationVersion: number;
   createdAt: string;
-  expiresAt: string;
+}
+
+export interface CreateDraftAccepted {
+  attemptId: string;
+  state: "PENDING";
+  authorizationVersion: number;
+}
+
+export interface DraftAttempt {
+  attemptId: string;
+  state: DraftAttemptState;
+  stage: DraftAttemptStage;
+  authorizationVersion: number;
+  errorCode: string | null;
+  draft: AiDraft | null;
 }
 
 export interface AuditEvent {
@@ -209,7 +241,18 @@ export interface OperatorClient {
   createDraft(
     conversationId: string,
     authorizationVersion: number,
-  ): Promise<AiDraft>;
+    clientRequestId: string,
+    signal?: AbortSignal,
+  ): Promise<CreateDraftAccepted>;
+  getDraftAttempt(
+    conversationId: string,
+    attemptId: string,
+    signal?: AbortSignal,
+  ): Promise<DraftAttempt>;
+  getLatestDraftAttempt(
+    conversationId: string,
+    signal?: AbortSignal,
+  ): Promise<DraftAttempt>;
   sendMessage(
     conversationId: string,
     content: string,

@@ -1,12 +1,13 @@
 import {
   OperatorApiError,
-  type AiDraft,
   type ConnectionStatus,
   type ConversationDetail,
   type ConversationListQuery,
   type ConversationMessage,
   type ConversationSummary,
   type CursorPage,
+  type CreateDraftAccepted,
+  type DraftAttempt,
   type MessageListQuery,
   type OperatorClient,
   type OperatorEvent,
@@ -100,6 +101,8 @@ export class DemoOperatorClient implements OperatorClient {
       result: SendMessageAccepted;
     }
   >();
+  private draftAttempts = new Map<string, DraftAttempt>();
+  private latestDraftAttempts = new Map<string, string>();
 
   async getMe(signal?: AbortSignal) {
     await wait(160, signal);
@@ -298,36 +301,96 @@ export class DemoOperatorClient implements OperatorClient {
   async createDraft(
     conversationId: string,
     authorizationVersion: number,
-  ): Promise<AiDraft> {
-    await wait(720);
+    _clientRequestId: string,
+    signal?: AbortSignal,
+  ): Promise<CreateDraftAccepted> {
+    await wait(320, signal);
     const conversation = this.findConversation(conversationId);
     this.assertVersion(conversation, authorizationVersion);
+    const attemptId = crypto.randomUUID();
     conversation.draft = {
-      id: crypto.randomUUID(),
+      draftId: crypto.randomUUID(),
+      attemptId,
       content:
         conversation.customer.id === "customer-wang"
           ? "王女士，抱歉给你带来困扰。我们已核对到该订单存在两笔支付流水，正在向支付渠道确认其中一笔的状态。确认重复扣款后会原路退回，具体到账时间以支付渠道处理结果为准。我会继续跟进并在今天内同步核验进展。"
           : `你好，关于“${conversation.lastMessage}”，我已结合当前服务记录整理了处理建议。请稍等，我会在核实关键信息后给你明确答复。`,
-      confidence: conversation.customer.id === "customer-wang" ? 0.91 : 0.84,
+      groundingStatus: "grounded",
       risk: conversation.customer.riskFlags.length ? "medium" : "low",
-      riskReasons: conversation.customer.riskFlags.length
-        ? ["避免承诺固定退款到账时间", "发送前核对支付流水状态"]
+      riskCodes: conversation.customer.riskFlags.length
+        ? ["POLICY_UNCERTAIN", "CUSTOMER_IDENTITY_UNVERIFIED"]
         : [],
+      usedRefIds: ["ref-1"],
       citations: [
         {
-          id: "citation-refund-policy",
-          title: "重复支付核验与退款处理规范",
-          source: "WeKnora / 售后服务知识库",
-          excerpt:
+          refId: "ref-1",
+          knowledgeBaseId: "kb-after-sales",
+          knowledgeId: "knowledge-refund-policy",
+          chunkId: "chunk-refund-policy-1",
+          sourceTitle: "重复支付核验与退款处理规范",
+          snippet:
             "重复支付须先核验渠道流水，不得在核验完成前承诺固定到账日期。",
+          score: 0.92,
+          rank: 1,
+          retrievedAt: new Date().toISOString(),
         },
       ],
       authorizationVersion: conversation.authorizationVersion,
       createdAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
     };
+    const attempt: DraftAttempt = {
+      attemptId,
+      state: "READY",
+      stage: "FINALIZE",
+      authorizationVersion: conversation.authorizationVersion,
+      errorCode: null,
+      draft: conversation.draft,
+    };
+    this.draftAttempts.set(attemptId, clone(attempt));
+    this.latestDraftAttempts.set(conversationId, attemptId);
     this.emit(conversation);
-    return clone(conversation.draft);
+    return {
+      attemptId,
+      state: "PENDING",
+      authorizationVersion: conversation.authorizationVersion,
+    };
+  }
+
+  async getDraftAttempt(
+    conversationId: string,
+    attemptId: string,
+    signal?: AbortSignal,
+  ): Promise<DraftAttempt> {
+    await wait(120, signal);
+    const attempt = this.draftAttempts.get(attemptId);
+    if (
+      !attempt ||
+      this.findConversation(conversationId).id !== conversationId
+    ) {
+      throw new OperatorApiError(
+        "Draft attempt not found",
+        "DRAFT_ATTEMPT_NOT_FOUND",
+        404,
+      );
+    }
+    return clone(attempt);
+  }
+
+  async getLatestDraftAttempt(
+    conversationId: string,
+    signal?: AbortSignal,
+  ): Promise<DraftAttempt> {
+    await wait(120, signal);
+    const attemptId = this.latestDraftAttempts.get(conversationId);
+    const attempt = attemptId ? this.draftAttempts.get(attemptId) : undefined;
+    if (!attempt) {
+      throw new OperatorApiError(
+        "Draft attempt not found",
+        "DRAFT_ATTEMPT_NOT_FOUND",
+        404,
+      );
+    }
+    return clone(attempt);
   }
 
   async sendMessage(
@@ -366,7 +429,7 @@ export class DemoOperatorClient implements OperatorClient {
     }
     if (
       draftId &&
-      conversation.draft?.id === draftId &&
+      conversation.draft?.draftId === draftId &&
       conversation.draft.authorizationVersion !==
         conversation.authorizationVersion
     ) {

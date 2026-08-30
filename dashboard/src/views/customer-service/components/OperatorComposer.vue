@@ -6,6 +6,7 @@ import { isComposingEnter } from "@/utils/imeInput.mjs";
 const props = defineProps<{
   modelValue: string;
   disabled: boolean;
+  sendEnabled: boolean;
   disabledReason: string;
   sending: boolean;
 }>();
@@ -22,7 +23,11 @@ const quickReplies = computed<string[]>(
 const compositionActive = ref(false);
 const lastCompositionEndAt = ref<number | null>(null);
 const canSend = computed(
-  () => !props.disabled && !props.sending && Boolean(props.modelValue.trim()),
+  () =>
+    !props.disabled &&
+    props.sendEnabled &&
+    !props.sending &&
+    Boolean(props.modelValue.trim()),
 );
 
 function handleKeydown(event: KeyboardEvent) {
@@ -55,7 +60,7 @@ function insertQuickReply(reply: string) {
     class="operator-composer"
     :class="{ 'operator-composer--disabled': disabled }"
   >
-    <div v-if="disabled" class="composer-lock-note">
+    <div v-if="disabled || !sendEnabled" class="composer-lock-note">
       <v-icon icon="mdi-lock-outline" size="16" />
       <span>{{ disabledReason }}</span>
     </div>
