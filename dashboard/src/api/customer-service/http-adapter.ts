@@ -58,6 +58,7 @@ function normalizeError(error: unknown): OperatorApiError {
     axiosError.response?.data?.code,
     axiosError.response?.status,
     axiosError.response?.data?.current_authorization_version,
+    axiosError.response !== undefined,
   );
 }
 

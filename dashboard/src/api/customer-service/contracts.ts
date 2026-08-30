@@ -229,17 +229,20 @@ export class OperatorApiError extends Error {
   readonly code: string;
   readonly status: number;
   readonly currentAuthorizationVersion?: number;
+  readonly responseReceived: boolean;
 
   constructor(
     message: string,
     code = "OPERATOR_API_ERROR",
     status = 500,
     currentAuthorizationVersion?: number,
+    responseReceived = true,
   ) {
     super(message);
     this.name = "OperatorApiError";
     this.code = code;
     this.status = status;
     this.currentAuthorizationVersion = currentAuthorizationVersion;
+    this.responseReceived = responseReceived;
   }
 }
