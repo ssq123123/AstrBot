@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from openai import AsyncOpenAI, InternalServerError
 from openai.types.chat.chat_completion import ChatCompletion
 from openai.types.chat.chat_completion_chunk import ChatCompletionChunk
 from PIL import Image as PILImage
@@ -245,6 +246,63 @@ async def test_text_chat_passes_request_max_retries_to_query():
     await provider.text_chat(prompt="hello", request_max_retries=2)
 
     assert captured["request_max_retries"] == 2
+
+
+@pytest.mark.asyncio
+async def test_single_attempt_disables_openai_sdk_retries_for_503():
+    calls = 0
+
+    async def upstream_503(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            503,
+            request=request,
+            json={"error": {"message": "temporary", "type": "server_error"}},
+        )
+
+    provider = _make_provider()
+    await provider.client.close()
+    provider.client = AsyncOpenAI(
+        api_key="test-key",
+        base_url="https://provider.example.test/v1",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(upstream_503)),
+    )
+    try:
+        with pytest.raises(InternalServerError):
+            await provider.text_chat(prompt="hello", request_max_retries=1)
+    finally:
+        await provider.terminate()
+
+    assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_single_attempt_disables_provider_recovery_retry():
+    calls = 0
+    provider = ProviderOpenAIOfficial.__new__(ProviderOpenAIOfficial)
+    provider.api_keys = ["test-key"]
+    provider.client = SimpleNamespace(api_key=None)
+    provider.provider_config = {}
+
+    async def fake_prepare_chat_payload(*args, **kwargs):
+        return (
+            {"messages": [{"role": "user", "content": "hello"}]},
+            [{"role": "user", "content": "hello"}],
+        )
+
+    async def fake_query(payloads, func_tool, *, request_max_retries=None):
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("maximum context length exceeded")
+
+    provider._prepare_chat_payload = fake_prepare_chat_payload
+    provider._query = fake_query
+
+    with pytest.raises(RuntimeError, match="maximum context length"):
+        await provider.text_chat(prompt="hello", request_max_retries=1)
+
+    assert calls == 1
 
 
 @pytest.mark.asyncio
