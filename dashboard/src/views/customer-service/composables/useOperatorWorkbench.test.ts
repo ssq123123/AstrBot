@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  AiDraft,
   ConversationDetail,
   ConversationSummary,
   OperatorClient,
@@ -123,6 +124,33 @@ function summary(id: string): ConversationSummary {
   };
 }
 
+function readyDraft(attemptId: string): AiDraft {
+  return {
+    draftId: `draft-${attemptId}`,
+    attemptId,
+    content: "Grounded operator guidance",
+    groundingStatus: "grounded",
+    risk: "low",
+    riskCodes: [],
+    usedRefIds: ["ref-1"],
+    citations: [
+      {
+        refId: "ref-1",
+        knowledgeBaseId: "kb-1",
+        knowledgeId: "knowledge-1",
+        chunkId: "chunk-1",
+        sourceTitle: "Policy",
+        snippet: "Bounded evidence",
+        score: 0.9,
+        rank: 1,
+        retrievedAt: "2026-08-30T00:00:00Z",
+      },
+    ],
+    authorizationVersion: 4,
+    createdAt: "2026-08-30T00:00:00Z",
+  };
+}
+
 function fakeClient(overrides: Partial<OperatorClient> = {}): OperatorClient {
   return {
     mode: "http",
@@ -143,6 +171,8 @@ function fakeClient(overrides: Partial<OperatorClient> = {}): OperatorClient {
     takeover: vi.fn(async (id) => detail(id)),
     release: vi.fn(async (id) => detail(id)),
     createDraft: vi.fn(),
+    getDraftAttempt: vi.fn(),
+    getLatestDraftAttempt: vi.fn(),
     sendMessage: vi.fn(),
     retryMessage: vi.fn(),
     subscribe: vi.fn(() => () => undefined),
@@ -211,6 +241,236 @@ describe("useOperatorWorkbench", () => {
     expect(client.createDraft).not.toHaveBeenCalled();
     expect(client.sendMessage).not.toHaveBeenCalled();
     expect(client.retryMessage).not.toHaveBeenCalled();
+  });
+
+  it("posts once, polls with a bound interval, and publishes a READY Draft", async () => {
+    vi.useFakeTimers();
+    installCrypto(["11111111-1111-4111-8111-111111111111"]);
+    const enabledIdentity: OperatorIdentity = {
+      ...identity,
+      capabilities: { ...identity.capabilities, "draft.generate": true },
+    };
+    const claimed = {
+      ...detail("conversation-1"),
+      mode: "HUMAN" as const,
+      assignedOperatorId: identity.id,
+      assignedOperatorName: identity.name,
+      authorizationVersion: 4,
+    };
+    const createDraft = vi.fn(async () => ({
+      attemptId: "attempt-1",
+      state: "PENDING" as const,
+      authorizationVersion: 4,
+    }));
+    const getDraftAttempt = vi
+      .fn()
+      .mockResolvedValueOnce({
+        attemptId: "attempt-1",
+        state: "CLAIMED",
+        stage: "RETRIEVAL",
+        authorizationVersion: 4,
+        errorCode: null,
+        draft: null,
+      })
+      .mockResolvedValueOnce({
+        attemptId: "attempt-1",
+        state: "READY",
+        stage: "FINALIZE",
+        authorizationVersion: 4,
+        errorCode: null,
+        draft: readyDraft("attempt-1"),
+      });
+    const sendMessage = vi.fn();
+    const workbench = useOperatorWorkbench(
+      fakeClient({ createDraft, getDraftAttempt, sendMessage }),
+    );
+    workbench.operator.value = enabledIdentity;
+    workbench.selectedConversationId.value = claimed.id;
+    workbench.selectedConversation.value = claimed;
+
+    const pending = workbench.createDraft();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(createDraft).toHaveBeenCalledTimes(1);
+    expect(getDraftAttempt).toHaveBeenCalledTimes(1);
+    expect(workbench.draftAttempt.value?.stage).toBe("RETRIEVAL");
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    await expect(pending).resolves.toEqual(readyDraft("attempt-1"));
+    expect(createDraft).toHaveBeenCalledTimes(1);
+    expect(getDraftAttempt).toHaveBeenCalledTimes(2);
+    expect(workbench.draft.value?.citations[0].refId).toBe("ref-1");
+    expect(workbench.canEditComposer.value).toBe(true);
+    expect(workbench.canInsertDraft.value).toBe(true);
+    expect(workbench.canSend.value).toBe(false);
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("cancels Draft polling on disposal", async () => {
+    vi.useFakeTimers();
+    const enabledIdentity: OperatorIdentity = {
+      ...identity,
+      capabilities: { ...identity.capabilities, "draft.generate": true },
+    };
+    const claimed = {
+      ...detail("conversation-1"),
+      mode: "HUMAN" as const,
+      assignedOperatorId: identity.id,
+      assignedOperatorName: identity.name,
+      authorizationVersion: 4,
+    };
+    const getDraftAttempt = vi.fn(async () => ({
+      attemptId: "attempt-1",
+      state: "IN_FLIGHT" as const,
+      stage: "GENERATION" as const,
+      authorizationVersion: 4,
+      errorCode: null,
+      draft: null,
+    }));
+    const workbench = useOperatorWorkbench(
+      fakeClient({
+        createDraft: vi.fn(async () => ({
+          attemptId: "attempt-1",
+          state: "PENDING" as const,
+          authorizationVersion: 4,
+        })),
+        getDraftAttempt,
+      }),
+    );
+    workbench.operator.value = enabledIdentity;
+    workbench.selectedConversationId.value = claimed.id;
+    workbench.selectedConversation.value = claimed;
+
+    const outcome = workbench.createDraft().catch((error) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getDraftAttempt).toHaveBeenCalledTimes(1);
+    workbench.dispose();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(await outcome).toMatchObject({ name: "AbortError" });
+    expect(getDraftAttempt).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses a new browser UUID after an UNKNOWN generation", async () => {
+    vi.useFakeTimers();
+    const ids = [
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222",
+    ];
+    installCrypto(ids);
+    const enabledIdentity: OperatorIdentity = {
+      ...identity,
+      capabilities: { ...identity.capabilities, "draft.generate": true },
+    };
+    const claimed = {
+      ...detail("conversation-1"),
+      mode: "HUMAN" as const,
+      assignedOperatorId: identity.id,
+      assignedOperatorName: identity.name,
+      authorizationVersion: 4,
+    };
+    const createDraft = vi
+      .fn()
+      .mockResolvedValueOnce({
+        attemptId: "attempt-unknown",
+        state: "PENDING",
+        authorizationVersion: 4,
+      })
+      .mockResolvedValueOnce({
+        attemptId: "attempt-ready",
+        state: "PENDING",
+        authorizationVersion: 4,
+      });
+    const getDraftAttempt = vi.fn(
+      async (_conversationId: string, attemptId: string) =>
+        attemptId === "attempt-unknown"
+          ? {
+              attemptId,
+              state: "UNKNOWN" as const,
+              stage: "GENERATION" as const,
+              authorizationVersion: 4,
+              errorCode: "GENERATION_RESPONSE_UNCERTAIN",
+              draft: null,
+            }
+          : {
+              attemptId,
+              state: "READY" as const,
+              stage: "FINALIZE" as const,
+              authorizationVersion: 4,
+              errorCode: null,
+              draft: readyDraft(attemptId),
+            },
+    );
+    const workbench = useOperatorWorkbench(
+      fakeClient({ createDraft, getDraftAttempt }),
+    );
+    workbench.operator.value = enabledIdentity;
+    workbench.selectedConversationId.value = claimed.id;
+    workbench.selectedConversation.value = claimed;
+
+    await expect(workbench.createDraft()).rejects.toMatchObject({
+      code: "GENERATION_RESPONSE_UNCERTAIN",
+    });
+    await expect(workbench.createDraft()).resolves.toEqual(
+      readyDraft("attempt-ready"),
+    );
+
+    expect(createDraft.mock.calls.map((call) => call[2])).toEqual(ids);
+    expect(createDraft.mock.calls.map((call) => call[0])).toEqual([
+      "conversation-1",
+      "conversation-1",
+    ]);
+  });
+
+  it("restores the latest READY Draft after page initialization", async () => {
+    const enabledIdentity: OperatorIdentity = {
+      ...identity,
+      capabilities: { ...identity.capabilities, "draft.generate": true },
+    };
+    const claimed = {
+      ...detail("conversation-1"),
+      mode: "HUMAN" as const,
+      assignedOperatorId: identity.id,
+      assignedOperatorName: identity.name,
+      authorizationVersion: 4,
+    };
+    const latest = {
+      attemptId: "attempt-restored",
+      state: "READY" as const,
+      stage: "FINALIZE" as const,
+      authorizationVersion: 4,
+      errorCode: null,
+      draft: readyDraft("attempt-restored"),
+    };
+    const getLatestDraftAttempt = vi.fn(async () => latest);
+    const client = fakeClient({
+      getMe: vi.fn(async () => enabledIdentity),
+      listConversations: vi.fn(async () => ({
+        items: [
+          {
+            ...summary("conversation-1"),
+            mode: claimed.mode,
+            assignedOperatorId: claimed.assignedOperatorId,
+            assignedOperatorName: claimed.assignedOperatorName,
+            authorizationVersion: 4,
+          },
+        ],
+        nextCursor: null,
+        hasMore: false,
+      })),
+      getConversation: vi.fn(async () => claimed),
+      getLatestDraftAttempt,
+    });
+    const workbench = useOperatorWorkbench(client);
+
+    await workbench.initialize();
+
+    expect(getLatestDraftAttempt).toHaveBeenCalledWith(
+      "conversation-1",
+      expect.any(AbortSignal),
+    );
+    expect(workbench.draft.value).toEqual(readyDraft("attempt-restored"));
+    expect(workbench.draftAttempt.value).toEqual(latest);
+    workbench.dispose();
   });
 
   it("reuses the original UUID and version after response loss and SSE advance", async () => {

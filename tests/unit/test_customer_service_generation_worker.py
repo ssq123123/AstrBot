@@ -1,0 +1,222 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from astrbot.core.customer_service_generation import (
+    GENERATION_AUDIENCE,
+    GENERATION_IDENTITY,
+    GENERATION_PATH,
+    GENERATION_SCOPE,
+    GenerationWorkerSettings,
+    create_generation_app,
+)
+from astrbot.core.provider.entities import LLMResponse, TokenUsage
+from astrbot.core.provider.provider import Provider
+
+
+class FakeProvider(Provider):
+    def __init__(self, completion: LLMResponse, *, delay: float = 0) -> None:
+        super().__init__({"id": "provider-exact", "type": "openai_chat_completion"}, {})
+        self.set_model("model-exact")
+        self.completion = completion
+        self.delay = delay
+        self.calls: list[dict[str, Any]] = []
+
+    def get_current_key(self) -> str:
+        return ""
+
+    def set_key(self, key: str) -> None:
+        del key
+
+    async def get_models(self) -> list[str]:
+        return [self.get_model()]
+
+    async def text_chat(self, **kwargs: Any) -> LLMResponse:
+        self.calls.append(kwargs)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        return self.completion
+
+
+class FakeProviderManager:
+    def __init__(self, provider: Provider | None) -> None:
+        self.provider = provider
+        self.requested_ids: list[str] = []
+
+    async def get_provider_by_id(self, provider_id: str) -> Provider | None:
+        self.requested_ids.append(provider_id)
+        return self.provider
+
+
+def _settings() -> GenerationWorkerSettings:
+    return GenerationWorkerSettings(
+        token=SecretStr("T" * 43), provider_id="provider-exact"
+    )
+
+
+def _headers() -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {'T' * 43}",
+        "X-SCS-Service-Identity": GENERATION_IDENTITY,
+        "X-SCS-Service-Audience": GENERATION_AUDIENCE,
+        "X-SCS-Service-Scope": GENERATION_SCOPE,
+    }
+
+
+def _payload(*, deadline_seconds: float = 10) -> dict[str, Any]:
+    return {
+        "attempt_id": "attempt-1",
+        "conversation_id": "conversation-1",
+        "expected_authorization_version": 4,
+        "system_prompt": "Return strict JSON only.",
+        "conversation_context": [
+            {"role": "customer", "content": "How long is the warranty?"}
+        ],
+        "references": [
+            {
+                "ref_id": "ref-1",
+                "source_title": "Warranty",
+                "snippet": "The warranty lasts twelve months.",
+                "score": 0.92,
+                "rank": 1,
+            }
+        ],
+        "allowed_risk_codes": ["POLICY_UNCERTAIN"],
+        "deadline": (
+            datetime.now(UTC) + timedelta(seconds=deadline_seconds)
+        ).isoformat(),
+    }
+
+
+def _completion(
+    content: str = '{"text":"Twelve months.","used_ref_ids":["ref-1"],"risk_flags":[]}',
+    **kwargs: Any,
+) -> LLMResponse:
+    return LLMResponse(
+        role="assistant",
+        completion_text=content,
+        usage=TokenUsage(input_other=10, input_cached=2, output=5),
+        **kwargs,
+    )
+
+
+def test_exact_provider_and_side_effect_free_call_contract() -> None:
+    provider = FakeProvider(_completion(reasoning_content="private reasoning"))
+    manager = FakeProviderManager(provider)
+    app = create_generation_app(_settings(), manager)  # type: ignore[arg-type]
+    with TestClient(app) as client:
+        response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
+
+    assert response.status_code == 200
+    assert manager.requested_ids == ["provider-exact"]
+    assert len(provider.calls) == 1
+    call = provider.calls[0]
+    assert call["func_tool"] is None
+    assert call["image_urls"] == []
+    assert call["audio_urls"] == []
+    assert call["request_max_retries"] == 1
+    assert call["system_prompt"] == "Return strict JSON only."
+    assert "How long is the warranty?" in call["prompt"]
+    assert response.json() == {
+        "text": "Twelve months.",
+        "used_ref_ids": ["ref-1"],
+        "risk_flags": [],
+        "provider_id": "provider-exact",
+        "model_name": "model-exact",
+        "usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 2,
+            "output_tokens": 5,
+            "total_tokens": 17,
+        },
+        "completed_at": response.json()["completed_at"],
+    }
+    assert "raw_completion" not in response.text
+    assert "reasoning" not in response.text
+
+
+def test_auth_and_provider_id_fail_closed_before_generation() -> None:
+    provider = FakeProvider(_completion())
+    manager = FakeProviderManager(provider)
+    app = create_generation_app(_settings(), manager)  # type: ignore[arg-type]
+    with TestClient(app) as client:
+        assert client.post(GENERATION_PATH, json=_payload()).status_code == 401
+        missing = FakeProviderManager(None)
+        missing_app = create_generation_app(
+            _settings(),
+            missing,  # type: ignore[arg-type]
+        )
+        with TestClient(missing_app) as missing_client:
+            response = missing_client.post(
+                GENERATION_PATH, headers=_headers(), json=_payload()
+            )
+    assert response.status_code == 422
+    assert response.json() == {"code": "GENERATION_PROVIDER_NOT_CONFIGURED"}
+    assert provider.calls == []
+
+
+def test_tool_call_and_invalid_json_are_deterministically_rejected() -> None:
+    cases = [
+        _completion(
+            tools_call_name=["network"],
+            tools_call_args=[{}],
+            tools_call_ids=["call-1"],
+        ),
+        _completion("not-json"),
+        _completion('{"text":"answer","used_ref_ids":["ref-unknown"],"risk_flags":[]}'),
+        _completion('{"text":"answer","used_ref_ids":[],"risk_flags":["UNKNOWN"]}'),
+        _completion(
+            '{"text":"first","text":"second","used_ref_ids":[],"risk_flags":[]}'
+        ),
+    ]
+    for completion in cases:
+        provider = FakeProvider(completion)
+        app = create_generation_app(  # type: ignore[arg-type]
+            _settings(), FakeProviderManager(provider)
+        )
+        with TestClient(app) as client:
+            response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
+        assert response.status_code == 422
+        assert response.json() == {"code": "GENERATION_OUTPUT_INVALID"}
+        assert len(provider.calls) == 1
+
+
+def test_empty_and_oversized_output_are_rejected_without_repair_call() -> None:
+    for content in (
+        '{"text":"   ","used_ref_ids":[],"risk_flags":[]}',
+        json.dumps(
+            {"text": "x" * 8_193, "used_ref_ids": [], "risk_flags": []},
+            separators=(",", ":"),
+        ),
+    ):
+        provider = FakeProvider(_completion(content))
+        app = create_generation_app(  # type: ignore[arg-type]
+            _settings(), FakeProviderManager(provider)
+        )
+        with TestClient(app) as client:
+            response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
+        assert response.status_code == 422
+        assert response.json()["code"] == "GENERATION_OUTPUT_INVALID"
+        assert len(provider.calls) == 1
+
+
+def test_provider_timeout_is_uncertain_and_not_retried() -> None:
+    provider = FakeProvider(_completion(), delay=0.2)
+    app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), FakeProviderManager(provider)
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            GENERATION_PATH,
+            headers=_headers(),
+            json=_payload(deadline_seconds=0.05),
+        )
+    assert response.status_code == 504
+    assert response.json() == {"code": "GENERATION_PROVIDER_UNCERTAIN"}
+    assert len(provider.calls) == 1
