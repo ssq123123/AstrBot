@@ -28,7 +28,11 @@ from astrbot.core.agent.message import (
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.message.message_event_result import MessageChain
-from astrbot.core.provider.entities import LLMResponse, TokenUsage, ToolCallsResult
+from astrbot.core.provider.entities import (
+    LLMResponse,
+    TokenUsage,
+    ToolCallsResult,
+)
 from astrbot.core.utils.media_utils import (
     describe_media_ref,
     resolve_media_ref_to_base64_data,
@@ -862,6 +866,21 @@ class ProviderOpenAIOfficial(Provider):
                 f"OpenAI completion has no choices. response_id={completion.id}"
             )
         choice = completion.choices[0]
+        has_provider_tool_call = bool(
+            choice.message.tool_calls or getattr(choice.message, "function_call", None)
+        )
+        if has_provider_tool_call or choice.finish_reason in {
+            "tool_call",
+            "tool_calls",
+            "function_call",
+        }:
+            llm_response.normalized_finish_reason = "tool_call"
+        elif choice.finish_reason in {"length", "max_tokens"}:
+            llm_response.normalized_finish_reason = "length"
+        elif choice.finish_reason == "stop":
+            llm_response.normalized_finish_reason = "stop"
+        elif choice.finish_reason is not None:
+            llm_response.normalized_finish_reason = "unknown"
 
         # parse the text completion
         if choice.message.content is not None:
@@ -942,6 +961,7 @@ class ProviderOpenAIOfficial(Provider):
             not has_text_output
             and not has_reasoning_output
             and not llm_response.tools_call_args
+            and not has_provider_tool_call
         ):
             logger.error(f"OpenAI completion has no usable output: {completion}.")
             raise EmptyModelOutputError(

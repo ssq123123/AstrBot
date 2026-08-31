@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import hashlib
 import json
 import logging
 import os
@@ -14,7 +16,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -26,6 +28,7 @@ from pydantic import (
     Field,
     SecretStr,
     ValidationError,
+    model_validator,
 )
 
 from astrbot.core.provider.provider import Provider
@@ -53,6 +56,36 @@ _GENERATION_LOG_LEVELS = {
 
 BoundedId = Annotated[str, Field(min_length=1, max_length=128)]
 RiskCode = Annotated[str, Field(min_length=1, max_length=128)]
+OutputValidationReason = Literal[
+    "ROLE_NOT_ASSISTANT",
+    "TOOL_CALL_PRESENT",
+    "JSON_PARSE_FAILED",
+    "JSON_DUPLICATE_KEY",
+    "JSON_TOP_LEVEL_NOT_OBJECT",
+    "SCHEMA_MISSING_FIELD",
+    "SCHEMA_EXTRA_FIELD",
+    "SCHEMA_FIELD_TYPE_INVALID",
+    "TEXT_EMPTY",
+    "TEXT_TOO_LONG",
+    "REFERENCE_DUPLICATE",
+    "REFERENCE_UNKNOWN",
+    "RISK_DUPLICATE",
+    "RISK_UNKNOWN",
+    "OUTPUT_TRUNCATED",
+    "OUTPUT_POSSIBLY_TRUNCATED",
+]
+OutputValidationStage = Literal[
+    "provider_response",
+    "role",
+    "tool_call",
+    "json_parse",
+    "schema",
+    "text",
+    "reference",
+    "risk",
+    "truncation",
+]
+NormalizedFinishReason = Literal["stop", "length", "tool_call", "unknown"]
 
 
 def _configure_generation_logging() -> None:
@@ -164,7 +197,84 @@ class GenerateDraftResponse(BaseModel):
     completed_at: datetime
 
 
+class _OutputValidationDetails(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    reason_code: OutputValidationReason
+    validation_stage: OutputValidationStage
+    finish_reason: NormalizedFinishReason | None
+    output_tokens: int | None = Field(ge=0, le=9_007_199_254_740_991)
+    maximum_output_tokens: int = Field(ge=1, le=8_192)
+    output_characters: int | None = Field(ge=0, le=9_007_199_254_740_991)
+    output_bytes: int | None = Field(ge=0, le=9_007_199_254_740_991)
+    output_digest: str | None = Field(pattern=_DIGEST_PATTERN.pattern)
+    missing_field_count: int | None = Field(ge=0, le=3)
+    extra_field_count: int | None = Field(ge=0, le=9_007_199_254_740_991)
+    unknown_reference_count: int | None = Field(ge=0, le=12)
+    unknown_risk_count: int | None = Field(ge=0, le=20)
+
+    @model_validator(mode="after")
+    def validate_reason_stage(self) -> _OutputValidationDetails:
+        """Reject mismatched finite values before emitting a diagnostic."""
+        expected_stages: dict[OutputValidationReason, OutputValidationStage] = {
+            "ROLE_NOT_ASSISTANT": "role",
+            "TOOL_CALL_PRESENT": "tool_call",
+            "JSON_PARSE_FAILED": "json_parse",
+            "JSON_DUPLICATE_KEY": "json_parse",
+            "JSON_TOP_LEVEL_NOT_OBJECT": "json_parse",
+            "SCHEMA_MISSING_FIELD": "schema",
+            "SCHEMA_EXTRA_FIELD": "schema",
+            "SCHEMA_FIELD_TYPE_INVALID": "schema",
+            "TEXT_EMPTY": "text",
+            "TEXT_TOO_LONG": "text",
+            "REFERENCE_DUPLICATE": "reference",
+            "REFERENCE_UNKNOWN": "reference",
+            "RISK_DUPLICATE": "risk",
+            "RISK_UNKNOWN": "risk",
+            "OUTPUT_TRUNCATED": "truncation",
+            "OUTPUT_POSSIBLY_TRUNCATED": "truncation",
+        }
+        if self.validation_stage != expected_stages[self.reason_code]:
+            raise ValueError("output validation reason and stage do not match")
+        if self.reason_code == "OUTPUT_TRUNCATED" and self.finish_reason != "length":
+            raise ValueError("definite truncation requires a length finish reason")
+        if (
+            self.reason_code == "OUTPUT_POSSIBLY_TRUNCATED"
+            and self.finish_reason is not None
+        ):
+            raise ValueError(
+                "possible truncation requires an unavailable finish reason"
+            )
+        return self
+
+
+class _StrictOutputError(ValueError):
+    """Carry one finite output failure and only content-free safe counts."""
+
+    def __init__(
+        self,
+        reason_code: OutputValidationReason,
+        validation_stage: OutputValidationStage,
+        *,
+        missing_field_count: int | None = None,
+        extra_field_count: int | None = None,
+        unknown_reference_count: int | None = None,
+        unknown_risk_count: int | None = None,
+    ) -> None:
+        super().__init__(reason_code)
+        self.reason_code = reason_code
+        self.validation_stage = validation_stage
+        self.missing_field_count = missing_field_count
+        self.extra_field_count = extra_field_count
+        self.unknown_reference_count = unknown_reference_count
+        self.unknown_risk_count = unknown_risk_count
+
+
 class _DuplicateJsonMember(ValueError):
+    pass
+
+
+class _JsonTopLevelNotObject(ValueError):
     pass
 
 
@@ -195,7 +305,7 @@ def _strict_json_object(value: str) -> dict[str, Any]:
         parse_constant=lambda constant: (_ for _ in ()).throw(ValueError(constant)),
     )
     if not isinstance(parsed, dict):
-        raise ValueError("model output must be an object")
+        raise _JsonTopLevelNotObject
     return parsed
 
 
@@ -219,7 +329,12 @@ async def _read_bounded_body(request: Request) -> bytes:
     return bytes(body)
 
 
-def _error(code: str, status_code: int) -> JSONResponse:
+def _error(
+    code: str,
+    status_code: int,
+    *,
+    details: _OutputValidationDetails | None = None,
+) -> JSONResponse:
     """Build a content-free safe error response.
 
     Args:
@@ -229,7 +344,10 @@ def _error(code: str, status_code: int) -> JSONResponse:
     Returns:
         Bounded JSON error response.
     """
-    return JSONResponse({"code": code}, status_code=status_code)
+    body: dict[str, Any] = {"code": code}
+    if details is not None:
+        body["details"] = details.model_dump(mode="json")
+    return JSONResponse(body, status_code=status_code)
 
 
 def _header_value(request: Request, name: bytes) -> str | None:
@@ -444,32 +562,176 @@ def create_generation_app(
             return _error("GENERATION_PROVIDER_UNCERTAIN", 504)
         except Exception:
             return _error("GENERATION_PROVIDER_UNCERTAIN", 503)
-        if (
-            completion.role != "assistant"
-            or completion.tools_call_args
-            or completion.tools_call_name
-            or completion.tools_call_ids
-            or completion.tools_call_extra_content
-        ):
-            return _error("GENERATION_OUTPUT_INVALID", 422)
-        try:
-            model_output = _ModelOutput.model_validate(
-                _strict_json_object(completion.completion_text), strict=True
-            )
-        except (ValidationError, ValueError, TypeError):
-            return _error("GENERATION_OUTPUT_INVALID", 422)
-        if (
-            not model_output.text.strip()
-            or len(set(model_output.used_ref_ids)) != len(model_output.used_ref_ids)
-            or len(set(model_output.risk_flags)) != len(model_output.risk_flags)
-            or not set(model_output.used_ref_ids).issubset(reference_ids)
-            or not set(model_output.risk_flags).issubset(payload.allowed_risk_codes)
-        ):
-            return _error("GENERATION_OUTPUT_INVALID", 422)
-        model_name = resolved.get_model()
-        if not model_name or len(model_name) > 256:
-            return _error("GENERATION_OUTPUT_INVALID", 422)
+        completion_text = (
+            completion.completion_text
+            if isinstance(completion.completion_text, str)
+            else None
+        )
+        finish_reason_value = getattr(completion, "normalized_finish_reason", None)
+        finish_reason: NormalizedFinishReason | None
+        if finish_reason_value in {"stop", "length", "tool_call", "unknown"}:
+            finish_reason = finish_reason_value
+        elif finish_reason_value is None:
+            finish_reason = None
+        else:
+            finish_reason = "unknown"
         usage = completion.usage
+        output_tokens = (
+            usage.output
+            if usage is not None
+            and isinstance(usage.output, int)
+            and not isinstance(usage.output, bool)
+            and 0 <= usage.output <= 9_007_199_254_740_991
+            else None
+        )
+        output_characters = (
+            len(completion_text) if completion_text is not None else None
+        )
+        output_bytes = None
+        output_digest = None
+        if completion_text is not None:
+            try:
+                encoded_output = completion_text.encode("utf-8")
+            except UnicodeEncodeError:
+                pass
+            else:
+                output_bytes = len(encoded_output)
+                output_digest = "sha-256:" + base64.urlsafe_b64encode(
+                    hashlib.sha256(encoded_output).digest()
+                ).rstrip(b"=").decode("ascii")
+        try:
+            if completion.role != "assistant":
+                raise _StrictOutputError("ROLE_NOT_ASSISTANT", "role")
+            if (
+                finish_reason == "tool_call"
+                or completion.tools_call_args
+                or completion.tools_call_name
+                or completion.tools_call_ids
+                or completion.tools_call_extra_content
+            ):
+                raise _StrictOutputError("TOOL_CALL_PRESENT", "tool_call")
+            if finish_reason == "length":
+                raise _StrictOutputError("OUTPUT_TRUNCATED", "truncation")
+            try:
+                if completion_text is None:
+                    raise TypeError
+                parsed_output = _strict_json_object(completion_text)
+            except _DuplicateJsonMember as error:
+                raise _StrictOutputError("JSON_DUPLICATE_KEY", "json_parse") from error
+            except _JsonTopLevelNotObject as error:
+                raise _StrictOutputError(
+                    "JSON_TOP_LEVEL_NOT_OBJECT", "json_parse"
+                ) from error
+            except (ValueError, TypeError) as error:
+                raise _StrictOutputError("JSON_PARSE_FAILED", "json_parse") from error
+
+            expected_fields = {"text", "used_ref_ids", "risk_flags"}
+            actual_fields = set(parsed_output)
+            missing_field_count = len(expected_fields - actual_fields)
+            extra_field_count = len(actual_fields - expected_fields)
+            if missing_field_count:
+                raise _StrictOutputError(
+                    "SCHEMA_MISSING_FIELD",
+                    "schema",
+                    missing_field_count=missing_field_count,
+                    extra_field_count=extra_field_count,
+                )
+            if extra_field_count:
+                raise _StrictOutputError(
+                    "SCHEMA_EXTRA_FIELD",
+                    "schema",
+                    missing_field_count=missing_field_count,
+                    extra_field_count=extra_field_count,
+                )
+            text = parsed_output["text"]
+            used_ref_ids = parsed_output["used_ref_ids"]
+            risk_flags = parsed_output["risk_flags"]
+            if (
+                not isinstance(text, str)
+                or not isinstance(used_ref_ids, list)
+                or not isinstance(risk_flags, list)
+                or any(not isinstance(item, str) for item in used_ref_ids)
+                or any(not isinstance(item, str) for item in risk_flags)
+                or len(used_ref_ids) > 12
+                or len(risk_flags) > 20
+                or any(not 1 <= len(item) <= 128 for item in used_ref_ids)
+                or any(not 1 <= len(item) <= 128 for item in risk_flags)
+            ):
+                raise _StrictOutputError("SCHEMA_FIELD_TYPE_INVALID", "schema")
+            if not text.strip():
+                raise _StrictOutputError("TEXT_EMPTY", "text")
+            if len(text) > 8_192:
+                raise _StrictOutputError("TEXT_TOO_LONG", "text")
+            if len(set(used_ref_ids)) != len(used_ref_ids):
+                raise _StrictOutputError("REFERENCE_DUPLICATE", "reference")
+            unknown_reference_count = sum(
+                ref_id not in reference_ids for ref_id in used_ref_ids
+            )
+            if unknown_reference_count:
+                raise _StrictOutputError(
+                    "REFERENCE_UNKNOWN",
+                    "reference",
+                    unknown_reference_count=unknown_reference_count,
+                )
+            if len(set(risk_flags)) != len(risk_flags):
+                raise _StrictOutputError("RISK_DUPLICATE", "risk")
+            unknown_risk_count = sum(
+                risk_code not in payload.allowed_risk_codes for risk_code in risk_flags
+            )
+            if unknown_risk_count:
+                raise _StrictOutputError(
+                    "RISK_UNKNOWN",
+                    "risk",
+                    unknown_risk_count=unknown_risk_count,
+                )
+            try:
+                model_output = _ModelOutput.model_validate(parsed_output, strict=True)
+            except ValidationError as error:
+                raise _StrictOutputError(
+                    "SCHEMA_FIELD_TYPE_INVALID", "schema"
+                ) from error
+        except _StrictOutputError as output_error:
+            if (
+                output_error.validation_stage in {"json_parse", "schema"}
+                and finish_reason is None
+                and output_tokens is not None
+                and output_tokens
+                >= max(1, (payload.maximum_output_tokens * 95 + 99) // 100)
+            ):
+                output_error = _StrictOutputError(
+                    "OUTPUT_POSSIBLY_TRUNCATED",
+                    "truncation",
+                    missing_field_count=output_error.missing_field_count,
+                    extra_field_count=output_error.extra_field_count,
+                    unknown_reference_count=output_error.unknown_reference_count,
+                    unknown_risk_count=output_error.unknown_risk_count,
+                )
+            return _error(
+                "GENERATION_OUTPUT_INVALID",
+                422,
+                details=_OutputValidationDetails(
+                    reason_code=output_error.reason_code,
+                    validation_stage=output_error.validation_stage,
+                    finish_reason=finish_reason,
+                    output_tokens=output_tokens,
+                    maximum_output_tokens=payload.maximum_output_tokens,
+                    output_characters=output_characters,
+                    output_bytes=output_bytes,
+                    output_digest=output_digest,
+                    missing_field_count=output_error.missing_field_count,
+                    extra_field_count=output_error.extra_field_count,
+                    unknown_reference_count=output_error.unknown_reference_count,
+                    unknown_risk_count=output_error.unknown_risk_count,
+                ),
+            )
+        model_name = resolved.get_model()
+        if (
+            not isinstance(model_name, str)
+            or not model_name
+            or len(model_name) > 256
+            or re.search(r"[\x00-\x1f\x7f]", model_name) is not None
+        ):
+            return _error("GENERATION_MODEL_NAME_INVALID", 422)
         if (
             usage is None
             or any(
@@ -481,7 +743,7 @@ def create_generation_app(
             or usage.total
             > payload.reserved_input_tokens + payload.maximum_output_tokens
         ):
-            return _error("GENERATION_PROVIDER_CONTRACT_VIOLATION", 422)
+            return _error("GENERATION_USAGE_INVALID", 422)
         usage_response = GenerationUsageResponse(
             input_tokens=usage.input_other,
             cached_input_tokens=usage.input_cached,

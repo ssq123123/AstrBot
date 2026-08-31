@@ -3,7 +3,7 @@ from __future__ import annotations
 import enum
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from anthropic.types import Message as AnthropicMessage
 from deprecated import deprecated
@@ -293,6 +293,9 @@ class TokenUsage:
         )
 
 
+NormalizedFinishReason = Literal["stop", "length", "tool_call", "unknown"]
+
+
 @dataclass
 class LLMResponse:
     role: str
@@ -327,6 +330,8 @@ class LLMResponse:
     """The ID of the response. For chunked responses, it's the ID of the chunk; for non-chunked responses, it's the ID of the response."""
     usage: TokenUsage | None = None
     """The usage of the response. For chunked responses, it's the usage of the chunk; for non-chunked responses, it's the usage of the response."""
+    normalized_finish_reason: NormalizedFinishReason | None = None
+    """A bounded provider finish reason without exposing the raw completion."""
 
     def __init__(
         self,
@@ -347,6 +352,7 @@ class LLMResponse:
         is_chunk: bool = False,
         id: str | None = None,
         usage: TokenUsage | None = None,
+        normalized_finish_reason: NormalizedFinishReason | None = None,
     ) -> None:
         """初始化 LLMResponse
 
@@ -379,6 +385,7 @@ class LLMResponse:
         self.reasoning_signature = reasoning_signature
         self.raw_completion = raw_completion
         self.is_chunk = is_chunk
+        self.normalized_finish_reason = normalized_finish_reason
 
         if id is not None:
             self.id = id

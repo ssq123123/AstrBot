@@ -6,6 +6,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
@@ -110,13 +111,15 @@ def _payload(*, deadline_seconds: float = 10) -> dict[str, Any]:
 
 def _completion(
     content: str = '{"text":"Twelve months.","used_ref_ids":["ref-1"],"risk_flags":[]}',
+    *,
+    output_tokens: int = 5,
     **kwargs: Any,
 ) -> LLMResponse:
     role = kwargs.pop("role", "assistant")
     return LLMResponse(
         role=role,
         completion_text=content,
-        usage=TokenUsage(input_other=10, input_cached=2, output=5),
+        usage=TokenUsage(input_other=10, input_cached=2, output=output_tokens),
         **kwargs,
     )
 
@@ -298,7 +301,217 @@ def test_provider_without_verified_output_budget_support_fails_closed() -> None:
     assert provider.calls == []
 
 
-def test_tool_call_and_invalid_json_are_deterministically_rejected() -> None:
+@pytest.mark.parametrize(
+    ("completion", "reason_code", "validation_stage", "expected_counts"),
+    [
+        (
+            _completion(
+                '{"text":"answer","used_ref_ids":[],"risk_flags":[]}',
+                role="err",
+            ),
+            "ROLE_NOT_ASSISTANT",
+            "role",
+            {},
+        ),
+        (
+            _completion(
+                tools_call_name=["network"],
+                tools_call_args=[{}],
+                tools_call_ids=["call-1"],
+            ),
+            "TOOL_CALL_PRESENT",
+            "tool_call",
+            {},
+        ),
+        (_completion("TOP_SECRET_NOT_JSON"), "JSON_PARSE_FAILED", "json_parse", {}),
+        (
+            _completion(
+                '{"text":"first","text":"second","used_ref_ids":[],"risk_flags":[]}'
+            ),
+            "JSON_DUPLICATE_KEY",
+            "json_parse",
+            {},
+        ),
+        (
+            _completion('["not", "an", "object"]'),
+            "JSON_TOP_LEVEL_NOT_OBJECT",
+            "json_parse",
+            {},
+        ),
+        (
+            _completion('{"used_ref_ids":[],"risk_flags":[]}'),
+            "SCHEMA_MISSING_FIELD",
+            "schema",
+            {"missing_field_count": 1, "extra_field_count": 0},
+        ),
+        (
+            _completion(
+                '{"text":"answer","used_ref_ids":[],"risk_flags":[],"explanation":"secret"}'
+            ),
+            "SCHEMA_EXTRA_FIELD",
+            "schema",
+            {"missing_field_count": 0, "extra_field_count": 1},
+        ),
+        (
+            _completion('{"text":1,"used_ref_ids":[],"risk_flags":[]}'),
+            "SCHEMA_FIELD_TYPE_INVALID",
+            "schema",
+            {},
+        ),
+        (
+            _completion('{"text":"   ","used_ref_ids":[],"risk_flags":[]}'),
+            "TEXT_EMPTY",
+            "text",
+            {},
+        ),
+        (
+            _completion(
+                json.dumps(
+                    {"text": "x" * 8_193, "used_ref_ids": [], "risk_flags": []},
+                    separators=(",", ":"),
+                )
+            ),
+            "TEXT_TOO_LONG",
+            "text",
+            {},
+        ),
+        (
+            _completion(
+                '{"text":"answer","used_ref_ids":["ref-1","ref-1"],"risk_flags":[]}'
+            ),
+            "REFERENCE_DUPLICATE",
+            "reference",
+            {},
+        ),
+        (
+            _completion(
+                '{"text":"answer","used_ref_ids":["ref-unknown"],"risk_flags":[]}'
+            ),
+            "REFERENCE_UNKNOWN",
+            "reference",
+            {"unknown_reference_count": 1},
+        ),
+        (
+            _completion(
+                '{"text":"answer","used_ref_ids":[],"risk_flags":["POLICY_UNCERTAIN","POLICY_UNCERTAIN"]}'
+            ),
+            "RISK_DUPLICATE",
+            "risk",
+            {},
+        ),
+        (
+            _completion('{"text":"answer","used_ref_ids":[],"risk_flags":["UNKNOWN"]}'),
+            "RISK_UNKNOWN",
+            "risk",
+            {"unknown_risk_count": 1},
+        ),
+        (
+            _completion(normalized_finish_reason="length"),
+            "OUTPUT_TRUNCATED",
+            "truncation",
+            {},
+        ),
+        (
+            _completion("truncated-json", output_tokens=64),
+            "OUTPUT_POSSIBLY_TRUNCATED",
+            "truncation",
+            {},
+        ),
+    ],
+    ids=[
+        "role",
+        "tool-call",
+        "json-parse",
+        "json-duplicate-key",
+        "json-top-level-array",
+        "missing-field",
+        "extra-field",
+        "field-type",
+        "empty-text",
+        "long-text",
+        "duplicate-reference",
+        "unknown-reference",
+        "duplicate-risk",
+        "unknown-risk",
+        "definite-truncation",
+        "possible-truncation",
+    ],
+)
+def test_output_validation_has_exact_bounded_diagnostics(
+    completion: LLMResponse,
+    reason_code: str,
+    validation_stage: str,
+    expected_counts: dict[str, int],
+) -> None:
+    provider = FakeProvider(completion)
+    app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), FakeProviderManager(provider)
+    )
+
+    with TestClient(app) as client:
+        response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "GENERATION_OUTPUT_INVALID"
+    details = body["details"]
+    assert set(details) == {
+        "reason_code",
+        "validation_stage",
+        "finish_reason",
+        "output_tokens",
+        "maximum_output_tokens",
+        "output_characters",
+        "output_bytes",
+        "output_digest",
+        "missing_field_count",
+        "extra_field_count",
+        "unknown_reference_count",
+        "unknown_risk_count",
+    }
+    assert details["reason_code"] == reason_code
+    assert details["validation_stage"] == validation_stage
+    assert details["maximum_output_tokens"] == 64
+    assert details["output_digest"].startswith("sha-256:")
+    for name, value in expected_counts.items():
+        assert details[name] == value
+    assert "TOP_SECRET_NOT_JSON" not in response.text
+    assert '"explanation"' not in response.text
+    assert "raw_completion" not in response.text
+    assert "reasoning" not in response.text
+    assert len(provider.calls) == 1
+    assert provider.calls[0]["func_tool"] is None
+
+
+def test_finish_reason_stop_does_not_override_valid_output() -> None:
+    provider = FakeProvider(_completion(normalized_finish_reason="stop"))
+    app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), FakeProviderManager(provider)
+    )
+
+    with TestClient(app) as client:
+        response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
+
+    assert response.status_code == 200
+    assert len(provider.calls) == 1
+
+
+def test_model_name_has_independent_top_level_error() -> None:
+    provider = FakeProvider(_completion())
+    provider.set_model("invalid\nmodel")
+    app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), FakeProviderManager(provider)
+    )
+
+    with TestClient(app) as client:
+        response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
+
+    assert response.status_code == 422
+    assert response.json() == {"code": "GENERATION_MODEL_NAME_INVALID"}
+    assert len(provider.calls) == 1
+
+
+def test_every_output_failure_remains_one_call_without_tool_execution() -> None:
     cases = [
         _completion(
             tools_call_name=["network"],
@@ -324,27 +537,9 @@ def test_tool_call_and_invalid_json_are_deterministically_rejected() -> None:
         with TestClient(app) as client:
             response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
         assert response.status_code == 422
-        assert response.json() == {"code": "GENERATION_OUTPUT_INVALID"}
-        assert len(provider.calls) == 1
-
-
-def test_empty_and_oversized_output_are_rejected_without_repair_call() -> None:
-    for content in (
-        '{"text":"   ","used_ref_ids":[],"risk_flags":[]}',
-        json.dumps(
-            {"text": "x" * 8_193, "used_ref_ids": [], "risk_flags": []},
-            separators=(",", ":"),
-        ),
-    ):
-        provider = FakeProvider(_completion(content))
-        app = create_generation_app(  # type: ignore[arg-type]
-            _settings(), FakeProviderManager(provider)
-        )
-        with TestClient(app) as client:
-            response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
-        assert response.status_code == 422
         assert response.json()["code"] == "GENERATION_OUTPUT_INVALID"
         assert len(provider.calls) == 1
+        assert provider.calls[0]["func_tool"] is None
 
 
 def test_provider_usage_over_budget_is_not_returned_as_billing_fact() -> None:
@@ -359,7 +554,7 @@ def test_provider_usage_over_budget_is_not_returned_as_billing_fact() -> None:
         response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
 
     assert response.status_code == 422
-    assert response.json() == {"code": "GENERATION_PROVIDER_CONTRACT_VIOLATION"}
+    assert response.json() == {"code": "GENERATION_USAGE_INVALID"}
     assert len(provider.calls) == 1
 
 
