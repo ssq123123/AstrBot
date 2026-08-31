@@ -8,6 +8,9 @@ import {
   type CursorPage,
   type CreateDraftAccepted,
   type DraftAttempt,
+  type DraftDismissalReason,
+  type DraftPilotEvent,
+  type DraftPilotEventType,
   type MessageListQuery,
   type OperatorClient,
   type OperatorEvent,
@@ -103,6 +106,10 @@ export class DemoOperatorClient implements OperatorClient {
   >();
   private draftAttempts = new Map<string, DraftAttempt>();
   private latestDraftAttempts = new Map<string, string>();
+  private draftPilotEvents = new Map<
+    string,
+    DraftPilotEvent & { conversationId: string; draftId: string }
+  >();
 
   async getMe(signal?: AbortSignal) {
     await wait(160, signal);
@@ -121,6 +128,8 @@ export class DemoOperatorClient implements OperatorClient {
         pendingCount: 0,
         unreadCount: 0,
         overdueCount: 0,
+        draftGenerateAvailable: false,
+        draftGenerateUnavailableReason: "AI_DRAFT_DISABLED" as const,
       };
       if (conversation.mode === "PENDING_REVIEW") {
         queue.pendingCount += 1;
@@ -393,6 +402,50 @@ export class DemoOperatorClient implements OperatorClient {
       );
     }
     return clone(attempt);
+  }
+
+  async recordDraftPilotEvent(
+    conversationId: string,
+    draftId: string,
+    clientEventId: string,
+    eventType: DraftPilotEventType,
+    reasonCode?: DraftDismissalReason,
+  ): Promise<DraftPilotEvent> {
+    const existing = this.draftPilotEvents.get(clientEventId);
+    if (existing) {
+      if (
+        existing.conversationId !== conversationId ||
+        existing.draftId !== draftId ||
+        existing.eventType !== eventType ||
+        existing.reasonCode !== (reasonCode ?? null)
+      ) {
+        throw new OperatorApiError(
+          "client_event_id is already bound to another event",
+          "PILOT_EVENT_IDEMPOTENCY_CONFLICT",
+          409,
+        );
+      }
+      return clone(existing);
+    }
+    const conversation = this.findConversation(conversationId);
+    if (conversation.draft?.draftId !== draftId) {
+      throw new OperatorApiError(
+        "Draft event is forbidden",
+        "DRAFT_EVENT_FORBIDDEN",
+        403,
+      );
+    }
+    const event = {
+      eventId: crypto.randomUUID(),
+      clientEventId,
+      eventType,
+      reasonCode: reasonCode ?? null,
+      occurredAt: new Date().toISOString(),
+      conversationId,
+      draftId,
+    };
+    this.draftPilotEvents.set(clientEventId, event);
+    return clone(event);
   }
 
   async sendMessage(

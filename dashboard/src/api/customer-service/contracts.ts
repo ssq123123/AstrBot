@@ -30,6 +30,11 @@ export type MessageDeliveryStatus =
 
 export type ConnectionStatus = "connecting" | "connected" | "disconnected";
 
+export type DraftGenerateUnavailableReason =
+  | "AI_DRAFT_DISABLED"
+  | "PILOT_ASSIGNMENT_REQUIRED"
+  | "KNOWLEDGE_BINDING_NOT_CONFIGURED";
+
 export interface OperatorIdentity {
   id: string;
   name: string;
@@ -45,6 +50,8 @@ export interface QueueSummary {
   pendingCount: number;
   unreadCount: number;
   overdueCount: number;
+  draftGenerateAvailable: boolean;
+  draftGenerateUnavailableReason: DraftGenerateUnavailableReason | null;
 }
 
 export interface CustomerSummary {
@@ -105,6 +112,8 @@ export interface ConversationDetail {
   updatedAt: string;
   lastMessage: string;
   tags: string[];
+  draftGenerateAvailable: boolean;
+  draftGenerateUnavailableReason: DraftGenerateUnavailableReason | null;
 }
 
 export interface CursorPage<T> {
@@ -184,6 +193,31 @@ export interface DraftAttempt {
   draft: AiDraft | null;
 }
 
+export type DraftPilotEventType =
+  | "VIEWED"
+  | "INSERTED"
+  | "DISMISSED"
+  | "REGENERATED";
+
+export type DraftDismissalReason =
+  | "RETRIEVAL_IRRELEVANT"
+  | "FACTUALLY_INCORRECT"
+  | "KNOWLEDGE_INCOMPLETE"
+  | "RISK_OR_COMPLIANCE"
+  | "TONE_UNSUITABLE"
+  | "TOO_VERBOSE"
+  | "TOO_SHORT"
+  | "CUSTOMER_CONTEXT_MISSING"
+  | "OTHER";
+
+export interface DraftPilotEvent {
+  eventId: string;
+  clientEventId: string;
+  eventType: DraftPilotEventType;
+  reasonCode: DraftDismissalReason | null;
+  occurredAt: string;
+}
+
 export interface AuditEvent {
   id: string;
   actor: string;
@@ -255,6 +289,13 @@ export interface OperatorClient {
     conversationId: string,
     signal?: AbortSignal,
   ): Promise<DraftAttempt>;
+  recordDraftPilotEvent(
+    conversationId: string,
+    draftId: string,
+    clientEventId: string,
+    eventType: DraftPilotEventType,
+    reasonCode?: DraftDismissalReason,
+  ): Promise<DraftPilotEvent>;
   sendMessage(
     conversationId: string,
     content: string,

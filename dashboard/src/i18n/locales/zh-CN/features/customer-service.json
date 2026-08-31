@@ -68,6 +68,18 @@
     "riskNotes": "{count} 项风险提示",
     "citationMeta": "排序 {rank} · 相关度 {score}",
     "insert": "插入输入框",
+    "dismiss": "不采用",
+    "dismissReasons": {
+      "RETRIEVAL_IRRELEVANT": "检索内容不相关",
+      "FACTUALLY_INCORRECT": "事实不正确",
+      "KNOWLEDGE_INCOMPLETE": "知识不完整",
+      "RISK_OR_COMPLIANCE": "风险或合规问题",
+      "TONE_UNSUITABLE": "语气不合适",
+      "TOO_VERBOSE": "过于冗长",
+      "TOO_SHORT": "内容过短",
+      "CUSTOMER_CONTEXT_MISSING": "缺少客户上下文",
+      "OTHER": "其他"
+    },
     "adoptAndSend": "采用并发送",
     "stale": "会话授权版本已变化，这条建议已经过期。请重新生成后再使用。",
     "staleComposer": "输入框保留了已过期建议的来源。请重新生成，或明确转为普通人工消息后发送。",
@@ -122,6 +134,11 @@
   },
   "capabilities": {
     "draftDisabled": "本轮后端未启用 AI Draft，不会发送生成请求。",
+    "draftUnavailable": {
+      "AI_DRAFT_DISABLED": "AI Draft 集成未启用。",
+      "PILOT_ASSIGNMENT_REQUIRED": "当前坐席未被分配到此队列的 AI Draft Pilot。",
+      "KNOWLEDGE_BINDING_NOT_CONFIGURED": "此队列尚未启用知识绑定。"
+    },
     "sendDisabled": "本轮后端未启用人工真实发送，不会提交发送请求。",
     "retryDisabled": "本轮后端未启用消息重试，不会提交重试请求。"
   },
@@ -169,6 +186,7 @@
     "releaseSuccess": "会话已释放并返回待人工确认",
     "draftReady": "AI 建议已生成",
     "draftInserted": "建议已插入输入框，可继续编辑",
+    "draftDismissed": "已记录不采用原因",
     "draftConvertedToManual": "已移除过期建议来源，输入内容保持不变",
     "messageSent": "消息已提交到 Customer Service 发送链路",
     "retrySuccess": "失败消息已重试"

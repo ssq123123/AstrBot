@@ -68,6 +68,18 @@
     "riskNotes": "{count} risk notes",
     "citationMeta": "Rank {rank} · relevance {score}",
     "insert": "Insert into composer",
+    "dismiss": "Dismiss",
+    "dismissReasons": {
+      "RETRIEVAL_IRRELEVANT": "Retrieval is irrelevant",
+      "FACTUALLY_INCORRECT": "Factually incorrect",
+      "KNOWLEDGE_INCOMPLETE": "Knowledge is incomplete",
+      "RISK_OR_COMPLIANCE": "Risk or compliance issue",
+      "TONE_UNSUITABLE": "Tone is unsuitable",
+      "TOO_VERBOSE": "Too verbose",
+      "TOO_SHORT": "Too short",
+      "CUSTOMER_CONTEXT_MISSING": "Customer context is missing",
+      "OTHER": "Other"
+    },
     "adoptAndSend": "Adopt and send",
     "stale": "The authorization version changed and this draft is stale. Regenerate before use.",
     "staleComposer": "The composer retains a stale Draft source. Regenerate, or explicitly convert it to a normal manual message before sending.",
@@ -122,6 +134,11 @@
   },
   "capabilities": {
     "draftDisabled": "AI Draft is not enabled by this backend, so no generation request will be sent.",
+    "draftUnavailable": {
+      "AI_DRAFT_DISABLED": "AI Draft integration is disabled.",
+      "PILOT_ASSIGNMENT_REQUIRED": "You are not assigned to the AI Draft pilot for this queue.",
+      "KNOWLEDGE_BINDING_NOT_CONFIGURED": "This queue has no enabled knowledge binding."
+    },
     "sendDisabled": "Operator delivery is not enabled by this backend, so no send request will be submitted.",
     "retryDisabled": "Message retry is not enabled by this backend, so no retry request will be submitted."
   },
@@ -169,6 +186,7 @@
     "releaseSuccess": "Conversation released to pending review",
     "draftReady": "AI guidance generated",
     "draftInserted": "Guidance inserted and ready to edit",
+    "draftDismissed": "Dismissal reason recorded",
     "draftConvertedToManual": "Stale Draft source removed; composer text was preserved",
     "messageSent": "Message submitted through Customer Service",
     "retrySuccess": "Failed message retried"

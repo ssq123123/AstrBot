@@ -9,6 +9,8 @@ import {
   type ConversationMessage,
   type ConversationSummary,
   type DraftAttempt,
+  type DraftDismissalReason,
+  type DraftPilotEventType,
   type OperatorCapability,
   type OperatorEvent,
   type OperatorIdentity,
@@ -41,6 +43,8 @@ const DEFINITIVE_DRAFT_CREATE_FAILURE_STATUSES = new Set([
 ]);
 const DRAFT_POLL_INTERVAL_MS = 1_000;
 const DRAFT_POLL_TIMEOUT_MS = 60_000;
+const PILOT_EVENT_RETRY_DELAY_MS = 1_000;
+const MAX_PENDING_PILOT_EVENTS = 100;
 
 interface PendingSendRequest {
   schemaVersion: 1;
@@ -60,6 +64,17 @@ interface PendingDraftCreateRequest {
   originalAuthorizationVersion: number;
   state: "uncertain";
   createdAt: number;
+}
+
+interface PendingPilotEvent {
+  conversationId: string;
+  draftId: string;
+  clientEventId: string;
+  eventType: DraftPilotEventType;
+  reasonCode?: DraftDismissalReason;
+  attempts: number;
+  inFlight: boolean;
+  retryTimer: number | null;
 }
 
 function pendingSendStorage(): Storage | null {
@@ -315,6 +330,8 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   let pendingSendRequest = restorePendingSendRequest();
   let pendingDraftCreateRequest = restorePendingDraftCreateRequest();
   const pendingEventConversations = new Set<string>();
+  const pendingPilotEvents = new Map<string, PendingPilotEvent>();
+  let disposed = false;
 
   const isDemo = computed(() => client.mode === "demo");
   const isMine = computed(
@@ -360,6 +377,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   const canGenerateDraft = computed(
     () =>
       hasCapability("draft.generate") &&
+      selectedConversation.value?.draftGenerateAvailable === true &&
       selectedConversation.value?.mode === "HUMAN" &&
       isMine.value &&
       !busyAction.value,
@@ -368,6 +386,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   const canInsertDraft = computed(
     () =>
       hasCapability("draft.generate") &&
+      selectedConversation.value?.draftGenerateAvailable === true &&
       selectedConversation.value?.mode === "HUMAN" &&
       isMine.value &&
       !busyAction.value,
@@ -379,6 +398,77 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
         draft.value?.authorizationVersion !==
           selectedConversation.value?.authorizationVersion),
   );
+  const draftGenerateUnavailableReason = computed(
+    () => selectedConversation.value?.draftGenerateUnavailableReason ?? null,
+  );
+
+  function reportDraftPilotEvent(
+    eventType: DraftPilotEventType,
+    reasonCode?: DraftDismissalReason,
+  ) {
+    const conversation = selectedConversation.value;
+    const currentDraft = draft.value;
+    if (!conversation || !currentDraft) {
+      return;
+    }
+    const key = `${currentDraft.draftId}:${eventType}:${reasonCode ?? ""}`;
+    let pending = pendingPilotEvents.get(key);
+    if (!pending) {
+      if (pendingPilotEvents.size >= MAX_PENDING_PILOT_EVENTS) {
+        const oldestKey = pendingPilotEvents.keys().next().value;
+        if (typeof oldestKey === "string") {
+          const oldest = pendingPilotEvents.get(oldestKey);
+          if (oldest && oldest.retryTimer !== null) {
+            window.clearTimeout(oldest.retryTimer);
+          }
+          pendingPilotEvents.delete(oldestKey);
+        }
+      }
+      pending = {
+        conversationId: conversation.id,
+        draftId: currentDraft.draftId,
+        clientEventId: crypto.randomUUID(),
+        eventType,
+        reasonCode,
+        attempts: 0,
+        inFlight: false,
+        retryTimer: null,
+      };
+      pendingPilotEvents.set(key, pending);
+    }
+    if (pending.inFlight || disposed) {
+      return;
+    }
+    const submit = async () => {
+      const current = pendingPilotEvents.get(key);
+      if (!current || current.inFlight || disposed) {
+        return;
+      }
+      current.inFlight = true;
+      current.retryTimer = null;
+      current.attempts += 1;
+      try {
+        await client.recordDraftPilotEvent(
+          current.conversationId,
+          current.draftId,
+          current.clientEventId,
+          current.eventType,
+          current.reasonCode,
+        );
+        pendingPilotEvents.delete(key);
+      } catch (error) {
+        current.inFlight = false;
+        if (current.attempts < 2 && !disposed) {
+          current.retryTimer = window.setTimeout(() => {
+            void submit();
+          }, PILOT_EVENT_RETRY_DELAY_MS);
+        } else {
+          console.error("Failed to record Draft pilot event:", error);
+        }
+      }
+    };
+    void submit();
+  }
 
   function applyDraftAttempt(attempt: DraftAttempt) {
     draftAttempt.value = attempt;
@@ -775,8 +865,15 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
 
   async function createDraft() {
     const conversation = selectedConversation.value;
-    if (!conversation || !hasCapability("draft.generate")) {
+    if (
+      !conversation ||
+      !hasCapability("draft.generate") ||
+      !conversation.draftGenerateAvailable
+    ) {
       return;
+    }
+    if (draft.value) {
+      reportDraftPilotEvent("REGENERATED");
     }
     draftController?.abort();
     const controller = new AbortController();
@@ -1015,6 +1112,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   }
 
   async function initialize() {
+    disposed = false;
     loading.value = true;
     loadError.value = null;
     unsubscribe?.();
@@ -1045,6 +1143,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   }
 
   function dispose() {
+    disposed = true;
     unsubscribe?.();
     unsubscribe = null;
     listSequence += 1;
@@ -1059,6 +1158,12 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
       eventRefreshTimer = null;
     }
     pendingEventConversations.clear();
+    for (const pending of pendingPilotEvents.values()) {
+      if (pending.retryTimer !== null) {
+        window.clearTimeout(pending.retryTimer);
+      }
+    }
+    pendingPilotEvents.clear();
   }
 
   return {
@@ -1092,6 +1197,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
     canInsertDraft,
     canRetry,
     draftIsStale,
+    draftGenerateUnavailableReason,
     hasCapability,
     initialize,
     dispose,
@@ -1103,6 +1209,10 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
     takeover,
     release,
     createDraft,
+    recordDraftViewed: () => reportDraftPilotEvent("VIEWED"),
+    recordDraftInserted: () => reportDraftPilotEvent("INSERTED"),
+    dismissDraft: (reasonCode: DraftDismissalReason) =>
+      reportDraftPilotEvent("DISMISSED", reasonCode),
     sendMessage,
     retryMessage,
     setDemoConnection,
