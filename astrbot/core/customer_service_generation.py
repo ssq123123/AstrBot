@@ -86,6 +86,8 @@ OutputValidationStage = Literal[
     "truncation",
 ]
 NormalizedFinishReason = Literal["stop", "length", "tool_call", "unknown"]
+StructuredOutputMode = Literal["none", "json_object", "json_schema", "unknown"]
+ThinkingMode = Literal["default", "disabled", "enabled", "unknown"]
 
 
 def _configure_generation_logging() -> None:
@@ -185,6 +187,38 @@ class GenerationUsageResponse(BaseModel):
     total_tokens: int = Field(ge=0, le=9_007_199_254_740_991)
 
 
+class GenerationRequestProfile(BaseModel):
+    """Strict content-free attestation of the effective Provider request."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    request_model_name: str | None = Field(default=None, max_length=256)
+    response_model_name: str | None = Field(default=None, max_length=256)
+    maximum_output_tokens: int | None = Field(default=None, ge=1, le=8_192)
+    token_limit_field: Literal["max_tokens", "unknown"]
+    structured_output_mode: StructuredOutputMode
+    thinking_mode: ThinkingMode
+    tools_enabled: bool
+    stream: bool
+    sdk_max_retries: int | None = Field(default=None, ge=0, le=100)
+    application_maximum_attempts: int | None = Field(default=None, ge=1, le=100)
+    reasoning_content_present: bool
+    reasoning_characters: int = Field(ge=0, le=9_007_199_254_740_991)
+    request_profile_digest: str = Field(pattern=_DIGEST_PATTERN.pattern)
+
+    @model_validator(mode="after")
+    def validate_safe_facts(self) -> GenerationRequestProfile:
+        for model_name in (self.request_model_name, self.response_model_name):
+            if model_name is not None and (
+                not model_name
+                or re.search(r"[\x00-\x1f\x7f]", model_name) is not None
+            ):
+                raise ValueError("request profile model name is invalid")
+        if self.reasoning_content_present != (self.reasoning_characters > 0):
+            raise ValueError("reasoning presence and length do not match")
+        return self
+
+
 class GenerateDraftResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -194,6 +228,8 @@ class GenerateDraftResponse(BaseModel):
     provider_id: str
     model_name: str
     usage: GenerationUsageResponse
+    finish_reason: NormalizedFinishReason | None
+    request_profile: GenerationRequestProfile
     completed_at: datetime
 
 
@@ -334,6 +370,8 @@ def _error(
     status_code: int,
     *,
     details: _OutputValidationDetails | None = None,
+    usage: GenerationUsageResponse | None = None,
+    request_profile: GenerationRequestProfile | None = None,
 ) -> JSONResponse:
     """Build a content-free safe error response.
 
@@ -347,6 +385,10 @@ def _error(
     body: dict[str, Any] = {"code": code}
     if details is not None:
         body["details"] = details.model_dump(mode="json")
+    if usage is not None:
+        body["usage"] = usage.model_dump(mode="json")
+    if request_profile is not None:
+        body["request_profile"] = request_profile.model_dump(mode="json")
     return JSONResponse(body, status_code=status_code)
 
 
@@ -562,6 +604,34 @@ def create_generation_app(
             return _error("GENERATION_PROVIDER_UNCERTAIN", 504)
         except Exception:
             return _error("GENERATION_PROVIDER_UNCERTAIN", 503)
+        try:
+            request_profile = GenerationRequestProfile.model_validate(
+                completion.request_profile, strict=True
+            )
+        except (ValidationError, ValueError, TypeError):
+            return _error("PROFILE_ATTESTATION_FAILED", 422)
+        reasoning_content = (
+            completion.reasoning_content
+            if isinstance(completion.reasoning_content, str)
+            else ""
+        )
+        if (
+            request_profile.request_model_name is None
+            or request_profile.maximum_output_tokens
+            != payload.maximum_output_tokens
+            or request_profile.token_limit_field != "max_tokens"
+            or request_profile.tools_enabled is not False
+            or request_profile.stream is not False
+            or request_profile.sdk_max_retries != 0
+            or request_profile.application_maximum_attempts != 1
+            or request_profile.reasoning_content_present != bool(reasoning_content)
+            or request_profile.reasoning_characters != len(reasoning_content)
+        ):
+            return _error(
+                "PROFILE_ATTESTATION_FAILED",
+                422,
+                request_profile=request_profile,
+            )
         completion_text = (
             completion.completion_text
             if isinstance(completion.completion_text, str)
@@ -599,6 +669,24 @@ def create_generation_app(
                 output_digest = "sha-256:" + base64.urlsafe_b64encode(
                     hashlib.sha256(encoded_output).digest()
                 ).rstrip(b"=").decode("ascii")
+        usage_response = None
+        if (
+            usage is not None
+            and all(
+                isinstance(value, int) and not isinstance(value, bool) and value >= 0
+                for value in (usage.input_other, usage.input_cached, usage.output)
+            )
+            and usage.input <= payload.reserved_input_tokens
+            and usage.output <= payload.maximum_output_tokens
+            and usage.total
+            <= payload.reserved_input_tokens + payload.maximum_output_tokens
+        ):
+            usage_response = GenerationUsageResponse(
+                input_tokens=usage.input_other,
+                cached_input_tokens=usage.input_cached,
+                output_tokens=usage.output,
+                total_tokens=usage.total,
+            )
         try:
             if completion.role != "assistant":
                 raise _StrictOutputError("ROLE_NOT_ASSISTANT", "role")
@@ -723,6 +811,8 @@ def create_generation_app(
                     unknown_reference_count=output_error.unknown_reference_count,
                     unknown_risk_count=output_error.unknown_risk_count,
                 ),
+                usage=usage_response,
+                request_profile=request_profile,
             )
         model_name = resolved.get_model()
         if (
@@ -732,24 +822,8 @@ def create_generation_app(
             or re.search(r"[\x00-\x1f\x7f]", model_name) is not None
         ):
             return _error("GENERATION_MODEL_NAME_INVALID", 422)
-        if (
-            usage is None
-            or any(
-                not isinstance(value, int) or isinstance(value, bool) or value < 0
-                for value in (usage.input_other, usage.input_cached, usage.output)
-            )
-            or usage.input > payload.reserved_input_tokens
-            or usage.output > payload.maximum_output_tokens
-            or usage.total
-            > payload.reserved_input_tokens + payload.maximum_output_tokens
-        ):
+        if usage_response is None:
             return _error("GENERATION_USAGE_INVALID", 422)
-        usage_response = GenerationUsageResponse(
-            input_tokens=usage.input_other,
-            cached_input_tokens=usage.input_cached,
-            output_tokens=usage.output,
-            total_tokens=usage.total,
-        )
         response = GenerateDraftResponse(
             text=model_output.text,
             used_ref_ids=model_output.used_ref_ids,
@@ -757,6 +831,8 @@ def create_generation_app(
             provider_id=settings.provider_id,
             model_name=model_name,
             usage=usage_response,
+            finish_reason=finish_reason,
+            request_profile=request_profile,
             completed_at=datetime.now(UTC),
         )
         return JSONResponse(response.model_dump(mode="json"))

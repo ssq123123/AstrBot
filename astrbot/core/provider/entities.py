@@ -332,6 +332,8 @@ class LLMResponse:
     """The usage of the response. For chunked responses, it's the usage of the chunk; for non-chunked responses, it's the usage of the response."""
     normalized_finish_reason: NormalizedFinishReason | None = None
     """A bounded provider finish reason without exposing the raw completion."""
+    request_profile: dict[str, Any] | None = None
+    """Content-free facts attesting the effective outbound model request."""
 
     def __init__(
         self,
@@ -353,6 +355,7 @@ class LLMResponse:
         id: str | None = None,
         usage: TokenUsage | None = None,
         normalized_finish_reason: NormalizedFinishReason | None = None,
+        request_profile: dict[str, Any] | None = None,
     ) -> None:
         """初始化 LLMResponse
 
@@ -386,6 +389,7 @@ class LLMResponse:
         self.raw_completion = raw_completion
         self.is_chunk = is_chunk
         self.normalized_finish_reason = normalized_finish_reason
+        self.request_profile = request_profile
 
         if id is not None:
             self.id = id

@@ -1,10 +1,12 @@
 import asyncio
+import base64
 import copy
+import hashlib
 import inspect
 import json
 import random
 import re
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from typing import Any, Literal
 
 import httpx
@@ -538,6 +540,131 @@ class ProviderOpenAIOfficial(Provider):
             return self.client.with_options(max_retries=0)
         return self.client
 
+    @staticmethod
+    def _safe_profile_model_name(value: Any) -> str | None:
+        if (
+            isinstance(value, str)
+            and 0 < len(value) <= 256
+            and re.search(r"[\x00-\x1f\x7f]", value) is None
+        ):
+            return value
+        return None
+
+    @staticmethod
+    def _structured_output_mode(value: Any) -> str:
+        if value is None:
+            return "none"
+        if not isinstance(value, Mapping):
+            return "unknown"
+        response_type = value.get("type")
+        if response_type in {"json_object", "json_schema"}:
+            return str(response_type)
+        return "unknown"
+
+    @staticmethod
+    def _thinking_value_mode(value: Any, *, effort: bool = False) -> str:
+        if isinstance(value, bool):
+            return "enabled" if value else "disabled"
+        if isinstance(value, str):
+            normalized = value.strip().casefold()
+            if normalized in {"disabled", "none", "off", "false"}:
+                return "disabled"
+            if normalized in {"enabled", "on", "true"}:
+                return "enabled"
+            if effort and normalized in {
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+            }:
+                return "enabled"
+            return "unknown"
+        if isinstance(value, Mapping):
+            if "enabled" in value:
+                return ProviderOpenAIOfficial._thinking_value_mode(value["enabled"])
+            if "type" in value:
+                return ProviderOpenAIOfficial._thinking_value_mode(value["type"])
+            if "effort" in value:
+                return ProviderOpenAIOfficial._thinking_value_mode(
+                    value["effort"], effort=True
+                )
+        return "unknown"
+
+    @classmethod
+    def _thinking_mode(cls, request: Mapping[str, Any]) -> str:
+        observed: list[str] = []
+        for field in ("thinking", "think", "enable_thinking", "thinking_mode"):
+            if field in request:
+                observed.append(cls._thinking_value_mode(request[field]))
+        if "reasoning_effort" in request:
+            observed.append(
+                cls._thinking_value_mode(request["reasoning_effort"], effort=True)
+            )
+        if "reasoning" in request:
+            observed.append(cls._thinking_value_mode(request["reasoning"]))
+        if not observed:
+            return "default"
+        modes = set(observed)
+        if "unknown" in modes or len(modes) != 1:
+            return "unknown"
+        return observed[0]
+
+    @staticmethod
+    def _profile_digest(profile: Mapping[str, Any]) -> str:
+        encoded = json.dumps(
+            profile,
+            default=str,
+            ensure_ascii=True,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+        digest = base64.urlsafe_b64encode(hashlib.sha256(encoded).digest()).rstrip(b"=")
+        return "sha-256:" + digest.decode("ascii")
+
+    @classmethod
+    def _effective_request_profile(
+        cls,
+        *,
+        payloads: Mapping[str, Any],
+        extra_body: Mapping[str, Any],
+        request_client: Any,
+        request_max_retries: int | None,
+    ) -> dict[str, Any]:
+        effective: dict[str, Any] = dict(payloads)
+        effective.update(extra_body)
+        effective["stream"] = False
+        request_facts = {
+            "request_model_name": cls._safe_profile_model_name(effective.get("model")),
+            "maximum_output_tokens": effective.get("max_tokens"),
+            "token_limit_field": "max_tokens"
+            if "max_tokens" in effective
+            and "max_completion_tokens" not in effective
+            and "max_output_tokens" not in effective
+            else "unknown",
+            "structured_output_mode": cls._structured_output_mode(
+                effective.get("response_format")
+            ),
+            "thinking_mode": cls._thinking_mode(effective),
+            "tools_enabled": bool(effective.get("tools")),
+            "stream": effective.get("stream"),
+            "sdk_max_retries": getattr(request_client, "max_retries", None),
+            "application_maximum_attempts": request_max_retries,
+        }
+        digest_material = {
+            "effective_request_configuration": {
+                key: value for key, value in effective.items() if key != "messages"
+            },
+            "request_facts": request_facts,
+        }
+        return {
+            **request_facts,
+            "response_model_name": None,
+            "reasoning_content_present": False,
+            "reasoning_characters": 0,
+            "request_profile_digest": cls._profile_digest(digest_material),
+        }
+
     async def _query(
         self,
         payloads: dict,
@@ -570,16 +697,27 @@ class ProviderOpenAIOfficial(Provider):
         custom_extra_body = self.provider_config.get("custom_extra_body", {})
         if isinstance(custom_extra_body, dict):
             extra_body.update(custom_extra_body)
+        self._apply_provider_specific_request_overrides(payloads, extra_body)
+
         if enforced_max_tokens is not None:
+            payloads["max_tokens"] = enforced_max_tokens
+            for alias in ("max_completion_tokens", "max_output_tokens"):
+                payloads.pop(alias, None)
             for alias in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
                 extra_body.pop(alias, None)
-        self._apply_provider_specific_request_overrides(payloads, extra_body)
+        extra_body.pop("stream", None)
 
         model = payloads.get("model", "").lower()
 
         self._sanitize_assistant_messages(payloads)
 
         request_client = self._client_for_request_attempts(request_max_retries)
+        request_profile = self._effective_request_profile(
+            payloads=payloads,
+            extra_body=extra_body,
+            request_client=request_client,
+            request_max_retries=request_max_retries,
+        )
         completion = await retry_provider_request(
             "OpenAI",
             lambda: request_client.chat.completions.create(
@@ -598,6 +736,15 @@ class ProviderOpenAIOfficial(Provider):
         logger.debug(f"completion: {completion}")
 
         llm_response = await self._parse_openai_completion(completion, tools)
+        reasoning = llm_response.reasoning_content or ""
+        request_profile.update(
+            {
+                "response_model_name": self._safe_profile_model_name(completion.model),
+                "reasoning_content_present": bool(reasoning),
+                "reasoning_characters": len(reasoning),
+            }
+        )
+        llm_response.request_profile = request_profile
 
         return llm_response
 
