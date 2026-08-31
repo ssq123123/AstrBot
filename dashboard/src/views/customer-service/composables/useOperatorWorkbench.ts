@@ -62,6 +62,7 @@ interface PendingDraftCreateRequest {
   conversationId: string;
   clientRequestId: string;
   originalAuthorizationVersion: number;
+  regeneratedFromDraftId?: string | null;
   state: "uncertain";
   createdAt: number;
 }
@@ -174,14 +175,18 @@ function isPendingDraftCreateRequest(
     return false;
   }
   const candidate = value as Partial<PendingDraftCreateRequest>;
+  const keys = Object.keys(candidate);
   return (
-    Object.keys(candidate).length === 6 &&
+    (keys.length === 6 || keys.length === 7) &&
     candidate.schemaVersion === 1 &&
     isBoundedCoordinate(candidate.conversationId, 128) &&
     typeof candidate.clientRequestId === "string" &&
     CLIENT_REQUEST_ID_PATTERN.test(candidate.clientRequestId) &&
     Number.isSafeInteger(candidate.originalAuthorizationVersion) &&
     Number(candidate.originalAuthorizationVersion) >= 1 &&
+    (candidate.regeneratedFromDraftId === undefined ||
+      candidate.regeneratedFromDraftId === null ||
+      isBoundedCoordinate(candidate.regeneratedFromDraftId, 36)) &&
     candidate.state === "uncertain" &&
     Number.isSafeInteger(candidate.createdAt) &&
     Number(candidate.createdAt) <= now + 60_000 &&
@@ -331,6 +336,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   let pendingDraftCreateRequest = restorePendingDraftCreateRequest();
   const pendingEventConversations = new Set<string>();
   const pendingPilotEvents = new Map<string, PendingPilotEvent>();
+  const submittedDismissalDraftIds = ref(new Set<string>());
   let disposed = false;
 
   const isDemo = computed(() => client.mode === "demo");
@@ -401,17 +407,30 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   const draftGenerateUnavailableReason = computed(
     () => selectedConversation.value?.draftGenerateUnavailableReason ?? null,
   );
+  const draftDismissalSubmitted = computed(
+    () =>
+      Boolean(draft.value) &&
+      submittedDismissalDraftIds.value.has(draft.value?.draftId || ""),
+  );
 
   function reportDraftPilotEvent(
     eventType: DraftPilotEventType,
     reasonCode?: DraftDismissalReason,
-  ) {
-    const conversation = selectedConversation.value;
-    const currentDraft = draft.value;
-    if (!conversation || !currentDraft) {
-      return;
+    coordinates?: { conversationId: string; draftId: string },
+  ): boolean {
+    const conversationId =
+      coordinates?.conversationId ?? selectedConversation.value?.id;
+    const draftId = coordinates?.draftId ?? draft.value?.draftId;
+    if (!conversationId || !draftId || disposed) {
+      return false;
     }
-    const key = `${currentDraft.draftId}:${eventType}:${reasonCode ?? ""}`;
+    if (
+      eventType === "DISMISSED" &&
+      submittedDismissalDraftIds.value.has(draftId)
+    ) {
+      return false;
+    }
+    const key = `${draftId}:${eventType}:${reasonCode ?? ""}`;
     let pending = pendingPilotEvents.get(key);
     if (!pending) {
       if (pendingPilotEvents.size >= MAX_PENDING_PILOT_EVENTS) {
@@ -425,8 +444,8 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
         }
       }
       pending = {
-        conversationId: conversation.id,
-        draftId: currentDraft.draftId,
+        conversationId,
+        draftId,
         clientEventId: crypto.randomUUID(),
         eventType,
         reasonCode,
@@ -435,9 +454,20 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
         retryTimer: null,
       };
       pendingPilotEvents.set(key, pending);
+      if (eventType === "DISMISSED") {
+        if (submittedDismissalDraftIds.value.size >= MAX_PENDING_PILOT_EVENTS) {
+          const oldestDraftId = submittedDismissalDraftIds.value
+            .values()
+            .next().value;
+          if (typeof oldestDraftId === "string") {
+            submittedDismissalDraftIds.value.delete(oldestDraftId);
+          }
+        }
+        submittedDismissalDraftIds.value.add(draftId);
+      }
     }
-    if (pending.inFlight || disposed) {
-      return;
+    if (pending.inFlight) {
+      return false;
     }
     const submit = async () => {
       const current = pendingPilotEvents.get(key);
@@ -468,6 +498,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
       }
     };
     void submit();
+    return true;
   }
 
   function applyDraftAttempt(attempt: DraftAttempt) {
@@ -872,9 +903,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
     ) {
       return;
     }
-    if (draft.value) {
-      reportDraftPilotEvent("REGENERATED");
-    }
+    const regeneratedFromDraftId = draft.value?.draftId ?? null;
     draftController?.abort();
     const controller = new AbortController();
     draftController = controller;
@@ -908,6 +937,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
           conversationId: conversation.id,
           clientRequestId: crypto.randomUUID(),
           originalAuthorizationVersion: conversation.authorizationVersion,
+          regeneratedFromDraftId,
           state: "uncertain",
           createdAt: Date.now(),
         };
@@ -920,6 +950,12 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
         request.clientRequestId,
         controller.signal,
       );
+      if (request.regeneratedFromDraftId) {
+        reportDraftPilotEvent("REGENERATED", undefined, {
+          conversationId: request.conversationId,
+          draftId: request.regeneratedFromDraftId,
+        });
+      }
       pendingDraftCreateRequest = null;
       removeStoredPendingDraftCreateRequest();
       if (
@@ -1164,6 +1200,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
       }
     }
     pendingPilotEvents.clear();
+    submittedDismissalDraftIds.value.clear();
   }
 
   return {
@@ -1198,6 +1235,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
     canRetry,
     draftIsStale,
     draftGenerateUnavailableReason,
+    draftDismissalSubmitted,
     hasCapability,
     initialize,
     dispose,

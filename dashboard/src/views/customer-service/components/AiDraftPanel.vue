@@ -18,6 +18,7 @@ const props = defineProps<{
   canSend: boolean;
   enabled: boolean;
   unavailableReason: DraftGenerateUnavailableReason | null;
+  dismissed: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -277,13 +278,14 @@ function formatCreatedAt(value: string) {
         </v-tooltip>
       </div>
       <div class="draft-actions">
-        <v-menu location="top end">
+        <v-menu location="top end" :disabled="dismissed">
           <template #activator="{ props: menuProps }">
             <v-btn
               v-bind="menuProps"
               size="small"
               variant="text"
               color="medium-emphasis"
+              :disabled="dismissed"
               prepend-icon="mdi-close-circle-outline"
             >
               {{ tm("draft.dismiss") }}
@@ -293,6 +295,7 @@ function formatCreatedAt(value: string) {
             <v-list-item
               v-for="reason in dismissalReasons"
               :key="reason"
+              :disabled="dismissed"
               @click="emit('dismiss', reason)"
             >
               <v-list-item-title>
