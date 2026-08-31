@@ -49,6 +49,7 @@ const {
   canRetry,
   draftIsStale,
   draftGenerateUnavailableReason,
+  draftDismissalSubmitted,
   hasCapability,
 } = workbench;
 
@@ -283,8 +284,9 @@ function insertDraft() {
 }
 
 function dismissDraft(reason: DraftDismissalReason) {
-  workbench.dismissDraft(reason);
-  showFeedback(tm("feedback.draftDismissed"), "info");
+  if (workbench.dismissDraft(reason)) {
+    showFeedback(tm("feedback.draftDismissed"), "info");
+  }
 }
 
 async function sendComposer() {
@@ -565,6 +567,7 @@ onBeforeUnmount(() => {
             :can-send="canSend"
             :enabled="selectedConversation.draftGenerateAvailable"
             :unavailable-reason="draftGenerateUnavailableReason"
+            :dismissed="draftDismissalSubmitted"
             @generate="generateDraft"
             @insert="insertDraft"
             @send="adoptAndSend"

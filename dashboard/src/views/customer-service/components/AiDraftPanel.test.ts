@@ -66,6 +66,8 @@ describe("AiDraftPanel contract", () => {
     expect(pageSource).toContain("workbench.recordDraftInserted()");
     expect(pageSource).toContain("workbench.dismissDraft(reason)");
     expect(pageSource).toContain('@viewed="workbench.recordDraftViewed"');
+    expect(pageSource).toContain(':dismissed="draftDismissalSubmitted"');
+    expect(source).toContain(':disabled="dismissed"');
     expect(pageSource).not.toContain("feedbackText");
   });
 });

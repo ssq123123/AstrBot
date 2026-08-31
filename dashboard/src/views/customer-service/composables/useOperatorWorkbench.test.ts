@@ -359,6 +359,187 @@ describe("useOperatorWorkbench", () => {
     ]);
   });
 
+  it("does not report regenerated when the new Draft POST fails", async () => {
+    const enabledIdentity: OperatorIdentity = {
+      ...identity,
+      capabilities: { ...identity.capabilities, "draft.generate": true },
+    };
+    const claimed = {
+      ...detail("conversation-1"),
+      mode: "HUMAN" as const,
+      assignedOperatorId: identity.id,
+      assignedOperatorName: identity.name,
+      authorizationVersion: 4,
+    };
+    const recordDraftPilotEvent = vi.fn();
+    const client = fakeClient({
+      createDraft: vi.fn().mockRejectedValue(new Error("create failed")),
+      recordDraftPilotEvent,
+    });
+    const workbench = useOperatorWorkbench(client);
+    workbench.operator.value = enabledIdentity;
+    workbench.selectedConversationId.value = claimed.id;
+    workbench.selectedConversation.value = claimed;
+    workbench.draft.value = readyDraft("attempt-old");
+
+    await expect(workbench.createDraft()).rejects.toThrow("create failed");
+
+    expect(recordDraftPilotEvent).not.toHaveBeenCalled();
+  });
+
+  it("reports regenerated for the old Draft only after an accepted Attempt", async () => {
+    installCrypto([
+      "21212121-2121-4121-8121-212121212121",
+      "22222222-2222-4222-8222-222222222222",
+    ]);
+    const enabledIdentity: OperatorIdentity = {
+      ...identity,
+      capabilities: { ...identity.capabilities, "draft.generate": true },
+    };
+    const claimed = {
+      ...detail("conversation-1"),
+      mode: "HUMAN" as const,
+      assignedOperatorId: identity.id,
+      assignedOperatorName: identity.name,
+      authorizationVersion: 4,
+    };
+    const oldDraft = readyDraft("attempt-old");
+    const order: string[] = [];
+    const createDraft = vi.fn(async () => {
+      order.push("accepted");
+      return {
+        attemptId: "attempt-new",
+        state: "PENDING" as const,
+        authorizationVersion: 4,
+      };
+    });
+    const getDraftAttempt = vi.fn(async () => ({
+      attemptId: "attempt-new",
+      state: "READY" as const,
+      stage: "FINALIZE" as const,
+      authorizationVersion: 4,
+      errorCode: null,
+      draft: readyDraft("attempt-new"),
+    }));
+    const recordDraftPilotEvent = vi.fn(async () => {
+      order.push("regenerated");
+      return {
+        eventId: "event-regenerated",
+        clientEventId: "22222222-2222-4222-8222-222222222222",
+        eventType: "REGENERATED" as const,
+        reasonCode: null,
+        occurredAt: "2026-08-31T00:00:00Z",
+      };
+    });
+    const workbench = useOperatorWorkbench(
+      fakeClient({ createDraft, getDraftAttempt, recordDraftPilotEvent }),
+    );
+    workbench.operator.value = enabledIdentity;
+    workbench.selectedConversationId.value = claimed.id;
+    workbench.selectedConversation.value = claimed;
+    workbench.draft.value = oldDraft;
+
+    await workbench.createDraft();
+    await Promise.resolve();
+
+    expect(order.slice(0, 2)).toEqual(["accepted", "regenerated"]);
+    expect(recordDraftPilotEvent).toHaveBeenCalledWith(
+      claimed.id,
+      oldDraft.draftId,
+      "22222222-2222-4222-8222-222222222222",
+      "REGENERATED",
+      undefined,
+    );
+  });
+
+  it("retains the old Draft until an uncertain create is recovered", async () => {
+    installCrypto([
+      "23232323-2323-4323-8323-232323232323",
+      "24242424-2424-4424-8424-242424242424",
+    ]);
+    const enabledIdentity: OperatorIdentity = {
+      ...identity,
+      capabilities: { ...identity.capabilities, "draft.generate": true },
+    };
+    const claimed = {
+      ...detail("conversation-1"),
+      mode: "HUMAN" as const,
+      assignedOperatorId: identity.id,
+      assignedOperatorName: identity.name,
+      authorizationVersion: 4,
+    };
+    const oldDraft = readyDraft("attempt-old-uncertain");
+    const createDraft = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("response lost"))
+      .mockResolvedValueOnce({
+        attemptId: "attempt-recovered",
+        state: "PENDING" as const,
+        authorizationVersion: 4,
+      });
+    const getDraftAttempt = vi.fn(async () => ({
+      attemptId: "attempt-recovered",
+      state: "READY" as const,
+      stage: "FINALIZE" as const,
+      authorizationVersion: 4,
+      errorCode: null,
+      draft: readyDraft("attempt-recovered"),
+    }));
+    const recordDraftPilotEvent = vi.fn(
+      async (_conversationId: string, _draftId: string) => ({
+        eventId: "event-recovered",
+        clientEventId: "24242424-2424-4424-8424-242424242424",
+        eventType: "REGENERATED" as const,
+        reasonCode: null,
+        occurredAt: "2026-08-31T00:00:00Z",
+      }),
+    );
+    const workbench = useOperatorWorkbench(
+      fakeClient({ createDraft, getDraftAttempt, recordDraftPilotEvent }),
+    );
+    workbench.operator.value = enabledIdentity;
+    workbench.selectedConversationId.value = claimed.id;
+    workbench.selectedConversation.value = claimed;
+    workbench.draft.value = oldDraft;
+
+    await expect(workbench.createDraft()).rejects.toThrow("response lost");
+    const stored = JSON.parse(
+      testSessionStorage.getItem(PENDING_DRAFT_CREATE_STORAGE_KEY) || "{}",
+    );
+    expect(stored.regeneratedFromDraftId).toBe(oldDraft.draftId);
+    expect(recordDraftPilotEvent).not.toHaveBeenCalled();
+
+    await workbench.createDraft();
+    await Promise.resolve();
+
+    expect(createDraft.mock.calls[1][2]).toBe(createDraft.mock.calls[0][2]);
+    expect(recordDraftPilotEvent).toHaveBeenCalledTimes(1);
+    expect(recordDraftPilotEvent.mock.calls[0][1]).toBe(oldDraft.draftId);
+  });
+
+  it("accepts only one local dismissal reason for each Draft", async () => {
+    const recordDraftPilotEvent = vi
+      .fn()
+      .mockRejectedValue(new Error("network uncertain"));
+    const workbench = useOperatorWorkbench(
+      fakeClient({ recordDraftPilotEvent }),
+    );
+    workbench.selectedConversationId.value = "conversation-1";
+    workbench.selectedConversation.value = detail("conversation-1");
+    workbench.draft.value = readyDraft("attempt-dismiss-once");
+
+    expect(workbench.dismissDraft("TONE_UNSUITABLE")).toBe(true);
+    expect(workbench.dismissDraft("FACTUALLY_INCORRECT")).toBe(false);
+    await Promise.resolve();
+
+    expect(workbench.draftDismissalSubmitted.value).toBe(true);
+    expect(recordDraftPilotEvent).toHaveBeenCalledTimes(1);
+    expect(recordDraftPilotEvent.mock.calls[0].slice(3)).toEqual([
+      "DISMISSED",
+      "TONE_UNSUITABLE",
+    ]);
+  });
+
   it("blocks stale Draft provenance and then permits explicit manual send", async () => {
     installCrypto();
     const enabledIdentity: OperatorIdentity = {
@@ -698,6 +879,7 @@ describe("useOperatorWorkbench", () => {
       conversationId: claimed.id,
       clientRequestId: "11111111-1111-4111-8111-111111111111",
       originalAuthorizationVersion: 4,
+      regeneratedFromDraftId: null,
       state: "uncertain",
       createdAt: expect.any(Number),
     });
