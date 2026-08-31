@@ -78,7 +78,9 @@ def _headers() -> dict[str, str]:
     }
 
 
-def _payload(*, deadline_seconds: float = 10) -> dict[str, Any]:
+def _payload(
+    *, deadline_seconds: float = 10, maximum_output_tokens: int = 64
+) -> dict[str, Any]:
     return {
         "attempt_id": "attempt-1",
         "conversation_id": "conversation-1",
@@ -97,7 +99,7 @@ def _payload(*, deadline_seconds: float = 10) -> dict[str, Any]:
             }
         ],
         "allowed_risk_codes": ["POLICY_UNCERTAIN"],
-        "maximum_output_tokens": 64,
+        "maximum_output_tokens": maximum_output_tokens,
         "reserved_input_tokens": 512,
         "prompt_profile_version": "operator-ai-draft-v1",
         "generation_input_digest": (
@@ -109,6 +111,33 @@ def _payload(*, deadline_seconds: float = 10) -> dict[str, Any]:
     }
 
 
+def _request_profile(
+    *,
+    maximum_output_tokens: int = 64,
+    reasoning_content: str | None = None,
+    **overrides: Any,
+) -> dict[str, Any]:
+    profile = {
+        "request_model_name": "model-exact",
+        "response_model_name": "model-exact-response",
+        "maximum_output_tokens": maximum_output_tokens,
+        "token_limit_field": "max_tokens",
+        "structured_output_mode": "none",
+        "thinking_mode": "default",
+        "tools_enabled": False,
+        "stream": False,
+        "sdk_max_retries": 0,
+        "application_maximum_attempts": 1,
+        "reasoning_content_present": bool(reasoning_content),
+        "reasoning_characters": len(reasoning_content or ""),
+        "request_profile_digest": (
+            "sha-256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        ),
+    }
+    profile.update(overrides)
+    return profile
+
+
 def _completion(
     content: str = '{"text":"Twelve months.","used_ref_ids":["ref-1"],"risk_flags":[]}',
     *,
@@ -116,6 +145,10 @@ def _completion(
     **kwargs: Any,
 ) -> LLMResponse:
     role = kwargs.pop("role", "assistant")
+    reasoning_content = kwargs.get("reasoning_content")
+    kwargs.setdefault(
+        "request_profile", _request_profile(reasoning_content=reasoning_content)
+    )
     return LLMResponse(
         role=role,
         completion_text=content,
@@ -158,7 +191,8 @@ def test_authenticated_readiness_is_bounded_and_never_calls_provider() -> None:
     assert unauthenticated.status_code == 401
     assert unauthenticated.json() == {"code": "AUTH_INVALID"}
     assert response.status_code == 200
-    assert response.json() == {
+    body = response.json()
+    assert body == {
         "status": "ready",
         "providerId": "provider-exact",
         "providerType": "openai_chat_completion",
@@ -248,7 +282,8 @@ def test_exact_provider_and_side_effect_free_call_contract() -> None:
     assert call["max_tokens"] == 64
     assert call["system_prompt"] == "Return strict JSON only."
     assert "How long is the warranty?" in call["prompt"]
-    assert response.json() == {
+    body = response.json()
+    assert body == {
         "text": "Twelve months.",
         "used_ref_ids": ["ref-1"],
         "risk_flags": [],
@@ -260,10 +295,12 @@ def test_exact_provider_and_side_effect_free_call_contract() -> None:
             "output_tokens": 5,
             "total_tokens": 17,
         },
-        "completed_at": response.json()["completed_at"],
+        "finish_reason": None,
+        "request_profile": _request_profile(reasoning_content="private reasoning"),
+        "completed_at": body["completed_at"],
     }
     assert "raw_completion" not in response.text
-    assert "reasoning" not in response.text
+    assert "private reasoning" not in response.text
 
 
 def test_auth_and_provider_id_fail_closed_before_generation() -> None:
@@ -478,7 +515,7 @@ def test_output_validation_has_exact_bounded_diagnostics(
     assert "TOP_SECRET_NOT_JSON" not in response.text
     assert '"explanation"' not in response.text
     assert "raw_completion" not in response.text
-    assert "reasoning" not in response.text
+    assert "TOP_SECRET_NOT_JSON" not in body["request_profile"].values()
     assert len(provider.calls) == 1
     assert provider.calls[0]["func_tool"] is None
 
@@ -493,6 +530,48 @@ def test_finish_reason_stop_does_not_override_valid_output() -> None:
         response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
 
     assert response.status_code == 200
+    assert response.json()["finish_reason"] == "stop"
+    assert len(provider.calls) == 1
+
+
+def test_worker_accepts_exact_8192_output_limit() -> None:
+    provider = FakeProvider(
+        _completion(
+            request_profile=_request_profile(maximum_output_tokens=8_192),
+        )
+    )
+    app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), FakeProviderManager(provider)
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            GENERATION_PATH,
+            headers=_headers(),
+            json=_payload(maximum_output_tokens=8_192),
+        )
+
+    assert response.status_code == 200
+    assert provider.calls[0]["max_tokens"] == 8_192
+    assert response.json()["request_profile"]["maximum_output_tokens"] == 8_192
+
+
+def test_worker_rejects_forged_or_inconsistent_request_profile() -> None:
+    forged = _request_profile(
+        thinking_mode="disabled",
+        tools_enabled=True,
+    )
+    provider = FakeProvider(_completion(request_profile=forged))
+    app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), FakeProviderManager(provider)
+    )
+
+    with TestClient(app) as client:
+        response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "PROFILE_ATTESTATION_FAILED"
+    assert response.json()["request_profile"] == forged
     assert len(provider.calls) == 1
 
 

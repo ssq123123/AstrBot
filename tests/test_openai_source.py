@@ -1,5 +1,6 @@
 import base64
 import builtins
+import json
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -58,6 +59,36 @@ def _make_groq_provider(overrides: dict | None = None) -> ProviderGroq:
     return ProviderGroq(
         provider_config=provider_config,
         provider_settings={},
+    )
+
+
+def _chat_completion(
+    *,
+    model: str = "gpt-4o-mini-response",
+    reasoning_content: str | None = None,
+) -> ChatCompletion:
+    message: dict[str, object] = {"role": "assistant", "content": "ok"}
+    if reasoning_content is not None:
+        message["reasoning_content"] = reasoning_content
+    return ChatCompletion.model_validate(
+        {
+            "id": "chatcmpl-profile",
+            "object": "chat.completion",
+            "created": 0,
+            "model": model,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": message,
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 1,
+                "completion_tokens": 1,
+                "total_tokens": 2,
+            },
+        }
     )
 
 
@@ -127,6 +158,181 @@ async def test_customer_service_max_tokens_cannot_be_overridden_by_extra_body(
 
     assert captured["max_tokens"] == 321
     assert captured["extra_body"] == {}
+
+
+@pytest.mark.asyncio
+async def test_effective_8192_request_profile_uses_final_sdk_payload(monkeypatch):
+    provider = _make_provider(
+        {
+            "model": "deepseek-v4-pro",
+            "custom_extra_body": {
+                "max_tokens": 999,
+                "max_completion_tokens": 999,
+                "max_output_tokens": 999,
+                "stream": True,
+                "response_format": {"type": "json_object"},
+                "thinking": {"type": "disabled"},
+            },
+        }
+    )
+    captured: dict[str, object] = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _chat_completion(model="deepseek-v4-pro-202608")
+
+    request_client = SimpleNamespace(
+        max_retries=0,
+        chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)),
+    )
+    monkeypatch.setattr(
+        provider, "_client_for_request_attempts", lambda attempts: request_client
+    )
+    try:
+        result = await provider._query(
+            {
+                "model": "deepseek-v4-pro",
+                "messages": [{"role": "user", "content": "bounded"}],
+                "max_tokens": 8_192,
+                "max_completion_tokens": 7,
+                "max_output_tokens": 8,
+            },
+            tools=None,
+            request_max_retries=1,
+        )
+    finally:
+        await provider.terminate()
+
+    assert captured["max_tokens"] == 8_192
+    assert captured["stream"] is False
+    assert "max_completion_tokens" not in captured
+    assert "max_output_tokens" not in captured
+    assert "tools" not in captured
+    assert captured["extra_body"] == {
+        "response_format": {"type": "json_object"},
+        "thinking": {"type": "disabled"},
+    }
+    assert result.request_profile == {
+        "request_model_name": "deepseek-v4-pro",
+        "response_model_name": "deepseek-v4-pro-202608",
+        "maximum_output_tokens": 8_192,
+        "token_limit_field": "max_tokens",
+        "structured_output_mode": "json_object",
+        "thinking_mode": "disabled",
+        "tools_enabled": False,
+        "stream": False,
+        "sdk_max_retries": 0,
+        "application_maximum_attempts": 1,
+        "reasoning_content_present": False,
+        "reasoning_characters": 0,
+        "request_profile_digest": result.request_profile["request_profile_digest"],
+    }
+    assert result.request_profile["request_profile_digest"].startswith("sha-256:")
+
+
+@pytest.mark.parametrize(
+    ("request_facts", "expected"),
+    [
+        ({}, "default"),
+        ({"thinking": {"type": "disabled"}}, "disabled"),
+        ({"enable_thinking": False}, "disabled"),
+        ({"reasoning_effort": "none"}, "disabled"),
+        ({"thinking": {"type": "enabled"}}, "enabled"),
+        ({"reasoning_effort": "high"}, "enabled"),
+        ({"thinking": {"type": "disabled"}, "think": True}, "unknown"),
+        ({"thinking": {"label": "disabled"}}, "unknown"),
+        ({"profile_name": "json-no-thinking"}, "default"),
+    ],
+)
+def test_thinking_mode_is_normalized_only_from_effective_request(
+    request_facts: dict[str, object], expected: str
+) -> None:
+    assert ProviderOpenAIOfficial._thinking_mode(request_facts) == expected
+
+
+@pytest.mark.parametrize(
+    ("response_format", "expected"),
+    [
+        (None, "none"),
+        ({"type": "json_object"}, "json_object"),
+        ({"type": "json_schema", "json_schema": {}}, "json_schema"),
+        ({"type": "text"}, "unknown"),
+        ("json_object", "unknown"),
+    ],
+)
+def test_structured_output_mode_is_normalized_from_response_format(
+    response_format: object, expected: str
+) -> None:
+    assert (
+        ProviderOpenAIOfficial._structured_output_mode(response_format) == expected
+    )
+
+
+@pytest.mark.asyncio
+async def test_request_profile_digest_ignores_messages_and_reasoning_is_redacted(
+    monkeypatch,
+):
+    provider = _make_provider()
+
+    async def fake_create(**kwargs):
+        return _chat_completion(
+            model="unsafe\nresponse-model",
+            reasoning_content="private reasoning transcript",
+        )
+
+    request_client = SimpleNamespace(
+        max_retries=0,
+        chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)),
+    )
+    monkeypatch.setattr(
+        provider, "_client_for_request_attempts", lambda attempts: request_client
+    )
+    try:
+        first = await provider._query(
+            {
+                "model": "gpt-4o-mini",
+                "messages": [{"role": "user", "content": "first secret"}],
+                "max_tokens": 8_192,
+            },
+            tools=None,
+            request_max_retries=1,
+        )
+        second = await provider._query(
+            {
+                "model": "gpt-4o-mini",
+                "messages": [{"role": "user", "content": "second secret"}],
+                "max_tokens": 8_192,
+            },
+            tools=None,
+            request_max_retries=1,
+        )
+    finally:
+        await provider.terminate()
+
+    assert first.request_profile is not None
+    assert second.request_profile is not None
+    assert (
+        first.request_profile["request_profile_digest"]
+        == second.request_profile["request_profile_digest"]
+    )
+    changed = ProviderOpenAIOfficial._effective_request_profile(
+        payloads={"model": "gpt-4o-mini", "max_tokens": 8_192},
+        extra_body={"temperature": 0.5},
+        request_client=request_client,
+        request_max_retries=1,
+    )
+    assert (
+        changed["request_profile_digest"]
+        != first.request_profile["request_profile_digest"]
+    )
+    assert first.request_profile["response_model_name"] is None
+    assert first.request_profile["reasoning_content_present"] is True
+    assert first.request_profile["reasoning_characters"] == len(
+        "private reasoning transcript"
+    )
+    rendered = json.dumps(first.request_profile, sort_keys=True)
+    assert "private reasoning transcript" not in rendered
+    assert "first secret" not in rendered
 
 
 def test_create_http_client_uses_openai_httpx_module(monkeypatch):
