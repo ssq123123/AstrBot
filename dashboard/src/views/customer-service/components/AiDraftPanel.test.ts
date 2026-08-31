@@ -57,4 +57,15 @@ describe("AiDraftPanel contract", () => {
     expect(conversion).toContain("insertedDraftId.value = undefined");
     expect(conversion).not.toContain('composer.value = ""');
   });
+
+  it("reports bounded pilot actions without adding a feedback form", () => {
+    expect(source).toContain('{ flush: "post", immediate: true }');
+    expect(source).toContain('emit("viewed")');
+    expect(source).toContain("draft.dismissReasons");
+    expect(source).toContain("DraftDismissalReason[]");
+    expect(pageSource).toContain("workbench.recordDraftInserted()");
+    expect(pageSource).toContain("workbench.dismissDraft(reason)");
+    expect(pageSource).toContain('@viewed="workbench.recordDraftViewed"');
+    expect(pageSource).not.toContain("feedbackText");
+  });
 });
