@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useDisplay } from "vuetify";
-import { OperatorApiError } from "@/api/customer-service/contracts";
+import {
+  OperatorApiError,
+  type DraftDismissalReason,
+} from "@/api/customer-service/contracts";
 import { useModuleI18n } from "@/i18n/composables";
 import { useCustomizerStore } from "@/stores/customizer";
 import AiDraftPanel from "./components/AiDraftPanel.vue";
@@ -45,6 +48,7 @@ const {
   canInsertDraft,
   canRetry,
   draftIsStale,
+  draftGenerateUnavailableReason,
   hasCapability,
 } = workbench;
 
@@ -274,7 +278,13 @@ function insertDraft() {
   }
   composer.value = currentDraft.content;
   insertedDraftId.value = currentDraft.draftId;
+  workbench.recordDraftInserted();
   showFeedback(tm("feedback.draftInserted"), "info");
+}
+
+function dismissDraft(reason: DraftDismissalReason) {
+  workbench.dismissDraft(reason);
+  showFeedback(tm("feedback.draftDismissed"), "info");
 }
 
 async function sendComposer() {
@@ -553,10 +563,13 @@ onBeforeUnmount(() => {
             :can-generate="canGenerateDraft"
             :can-insert="canInsertDraft"
             :can-send="canSend"
-            :enabled="hasCapability('draft.generate')"
+            :enabled="selectedConversation.draftGenerateAvailable"
+            :unavailable-reason="draftGenerateUnavailableReason"
             @generate="generateDraft"
             @insert="insertDraft"
             @send="adoptAndSend"
+            @viewed="workbench.recordDraftViewed"
+            @dismiss="dismissDraft"
           />
 
           <div v-if="insertedDraftIsStale" class="stale-source-banner">

@@ -10,6 +10,9 @@ import {
   type CursorPage,
   type CreateDraftAccepted,
   type DraftAttempt,
+  type DraftDismissalReason,
+  type DraftPilotEvent,
+  type DraftPilotEventType,
   type MessageListQuery,
   type OperatorClient,
   type OperatorEvent,
@@ -256,6 +259,31 @@ export class HttpOperatorClient implements OperatorClient {
           conversationId,
         )}/drafts/latest`,
         requestConfig(signal),
+      );
+      return response.data;
+    } catch (error) {
+      throw normalizeError(error);
+    }
+  }
+
+  async recordDraftPilotEvent(
+    conversationId: string,
+    draftId: string,
+    clientEventId: string,
+    eventType: DraftPilotEventType,
+    reasonCode?: DraftDismissalReason,
+  ): Promise<DraftPilotEvent> {
+    try {
+      const response = await operatorHttpClient.post<DraftPilotEvent>(
+        `${API_PREFIX}/conversations/${encodeURIComponent(
+          conversationId,
+        )}/drafts/${encodeURIComponent(draftId)}/events`,
+        {
+          client_event_id: clientEventId,
+          event_type: eventType,
+          reason_code: reasonCode ?? null,
+        },
+        requestConfig(),
       );
       return response.data;
     } catch (error) {

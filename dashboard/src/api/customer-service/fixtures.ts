@@ -47,6 +47,8 @@ export function createDemoConversations(): DemoConversationRecord[] {
       accountId: "demo-account",
       queueId: "queue-after-sales-priority",
       queueName: "售后优先队列",
+      draftGenerateAvailable: false,
+      draftGenerateUnavailableReason: "AI_DRAFT_DISABLED",
       customer: {
         id: "customer-wang",
         name: "王女士",
@@ -144,6 +146,8 @@ export function createDemoConversations(): DemoConversationRecord[] {
       accountId: "demo-account",
       queueId: "queue-installation",
       queueName: "安装服务队列",
+      draftGenerateAvailable: false,
+      draftGenerateUnavailableReason: "AI_DRAFT_DISABLED",
       customer: {
         id: "customer-zhou",
         name: "周先生",
@@ -221,6 +225,8 @@ export function createDemoConversations(): DemoConversationRecord[] {
       accountId: "demo-account",
       queueId: "queue-pre-sales",
       queueName: "售前咨询队列",
+      draftGenerateAvailable: false,
+      draftGenerateUnavailableReason: "AI_DRAFT_DISABLED",
       customer: {
         id: "customer-liu",
         name: "刘小姐",
@@ -281,6 +287,8 @@ export function createDemoConversations(): DemoConversationRecord[] {
       accountId: "demo-account",
       queueId: "queue-enterprise",
       queueName: "企业客户队列",
+      draftGenerateAvailable: false,
+      draftGenerateUnavailableReason: "AI_DRAFT_DISABLED",
       customer: {
         id: "customer-chen",
         name: "陈先生",
@@ -326,6 +334,8 @@ export function createDemoConversations(): DemoConversationRecord[] {
       accountId: "demo-account",
       queueId: "queue-technical-support",
       queueName: "技术支持队列",
+      draftGenerateAvailable: false,
+      draftGenerateUnavailableReason: "AI_DRAFT_DISABLED",
       customer: {
         id: "customer-sun",
         name: "孙女士",
@@ -367,6 +377,8 @@ export function createDemoConversations(): DemoConversationRecord[] {
       accountId: "demo-account",
       queueId: "queue-after-sales-standard",
       queueName: "售后普通队列",
+      draftGenerateAvailable: false,
+      draftGenerateUnavailableReason: "AI_DRAFT_DISABLED",
       customer: {
         id: "customer-zhao",
         name: "赵先生",

@@ -1,6 +1,11 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import type { AiDraft, DraftAttempt } from "@/api/customer-service/contracts";
+import { computed, watch } from "vue";
+import type {
+  AiDraft,
+  DraftAttempt,
+  DraftDismissalReason,
+  DraftGenerateUnavailableReason,
+} from "@/api/customer-service/contracts";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 
 const props = defineProps<{
@@ -12,16 +17,48 @@ const props = defineProps<{
   canInsert: boolean;
   canSend: boolean;
   enabled: boolean;
+  unavailableReason: DraftGenerateUnavailableReason | null;
 }>();
 
 const emit = defineEmits<{
   generate: [];
   insert: [];
   send: [];
+  viewed: [];
+  dismiss: [reason: DraftDismissalReason];
 }>();
 
 const { locale } = useI18n();
 const { tm } = useModuleI18n("features/customer-service");
+const viewedDraftIds = new Set<string>();
+const dismissalReasons: DraftDismissalReason[] = [
+  "RETRIEVAL_IRRELEVANT",
+  "FACTUALLY_INCORRECT",
+  "KNOWLEDGE_INCOMPLETE",
+  "RISK_OR_COMPLIANCE",
+  "TONE_UNSUITABLE",
+  "TOO_VERBOSE",
+  "TOO_SHORT",
+  "CUSTOMER_CONTEXT_MISSING",
+  "OTHER",
+];
+
+const unavailableMessage = computed(() =>
+  props.unavailableReason
+    ? tm(`capabilities.draftUnavailable.${props.unavailableReason}`)
+    : tm("capabilities.draftDisabled"),
+);
+
+watch(
+  () => props.draft?.draftId,
+  (draftId) => {
+    if (draftId && !viewedDraftIds.has(draftId)) {
+      viewedDraftIds.add(draftId);
+      emit("viewed");
+    }
+  },
+  { flush: "post", immediate: true },
+);
 
 const riskPresentation = computed(() => {
   const risk = props.draft?.risk ?? "low";
@@ -145,7 +182,7 @@ function formatCreatedAt(value: string) {
           color="primary"
           :loading="loading"
           :disabled="!canGenerate"
-          :title="!enabled ? tm('capabilities.draftDisabled') : undefined"
+          :title="!enabled ? unavailableMessage : undefined"
           :prepend-icon="
             draft || attempt ? 'mdi-refresh' : 'mdi-creation-outline'
           "
@@ -158,7 +195,7 @@ function formatCreatedAt(value: string) {
 
     <div v-if="!enabled" class="draft-capability-note">
       <v-icon icon="mdi-information-outline" size="15" />
-      <span>{{ tm("capabilities.draftDisabled") }}</span>
+      <span>{{ unavailableMessage }}</span>
     </div>
 
     <v-alert
@@ -240,6 +277,30 @@ function formatCreatedAt(value: string) {
         </v-tooltip>
       </div>
       <div class="draft-actions">
+        <v-menu location="top end">
+          <template #activator="{ props: menuProps }">
+            <v-btn
+              v-bind="menuProps"
+              size="small"
+              variant="text"
+              color="medium-emphasis"
+              prepend-icon="mdi-close-circle-outline"
+            >
+              {{ tm("draft.dismiss") }}
+            </v-btn>
+          </template>
+          <v-list density="compact" min-width="260">
+            <v-list-item
+              v-for="reason in dismissalReasons"
+              :key="reason"
+              @click="emit('dismiss', reason)"
+            >
+              <v-list-item-title>
+                {{ tm(`draft.dismissReasons.${reason}`) }}
+              </v-list-item-title>
+            </v-list-item>
+          </v-list>
+        </v-menu>
         <v-btn
           size="small"
           variant="outlined"
