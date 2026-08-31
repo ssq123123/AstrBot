@@ -218,4 +218,38 @@ describe("HttpOperatorClient", () => {
     expect(mock.history.get).toHaveLength(2);
     expect(mock.history.post).toHaveLength(1);
   });
+
+  it("posts a content-free idempotent Draft pilot event", async () => {
+    storage.set(OPERATOR_TOKEN_STORAGE_KEY, "operator-token");
+    mock
+      .onPost(
+        "/api/operator/v1/conversations/conversation-1/drafts/draft-1/events",
+      )
+      .reply(200, {
+        eventId: "event-1",
+        clientEventId: "11111111-1111-4111-8111-111111111111",
+        eventType: "DISMISSED",
+        reasonCode: "FACTUALLY_INCORRECT",
+        occurredAt: "2026-08-31T00:00:00Z",
+      });
+    const client = new HttpOperatorClient();
+
+    const result = await client.recordDraftPilotEvent(
+      "conversation-1",
+      "draft-1",
+      "11111111-1111-4111-8111-111111111111",
+      "DISMISSED",
+      "FACTUALLY_INCORRECT",
+    );
+
+    expect(result.eventId).toBe("event-1");
+    const body = JSON.parse(mock.history.post[0].data);
+    expect(body).toEqual({
+      client_event_id: "11111111-1111-4111-8111-111111111111",
+      event_type: "DISMISSED",
+      reason_code: "FACTUALLY_INCORRECT",
+    });
+    expect(JSON.stringify(body)).not.toContain("content");
+    expect(JSON.stringify(body)).not.toContain("snippet");
+  });
 });

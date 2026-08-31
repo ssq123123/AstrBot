@@ -102,6 +102,8 @@ function detail(id: string): ConversationDetail {
     updatedAt: "2026-08-30T00:00:00Z",
     lastMessage: id,
     tags: [],
+    draftGenerateAvailable: true,
+    draftGenerateUnavailableReason: null,
   };
 }
 
@@ -176,6 +178,21 @@ function fakeClient(overrides: Partial<OperatorClient> = {}): OperatorClient {
     createDraft: vi.fn(),
     getDraftAttempt: vi.fn(),
     getLatestDraftAttempt: vi.fn(),
+    recordDraftPilotEvent: vi.fn(
+      async (
+        _conversationId,
+        _draftId,
+        clientEventId,
+        eventType,
+        reasonCode,
+      ) => ({
+        eventId: "event-1",
+        clientEventId,
+        eventType,
+        reasonCode: reasonCode ?? null,
+        occurredAt: "2026-08-30T00:00:00Z",
+      }),
+    ),
     sendMessage: vi.fn(),
     retryMessage: vi.fn(),
     subscribe: vi.fn(() => () => undefined),
@@ -244,6 +261,102 @@ describe("useOperatorWorkbench", () => {
     expect(client.createDraft).not.toHaveBeenCalled();
     expect(client.sendMessage).not.toHaveBeenCalled();
     expect(client.retryMessage).not.toHaveBeenCalled();
+  });
+
+  it("does not call create for a queue without pilot availability", async () => {
+    const enabledIdentity: OperatorIdentity = {
+      ...identity,
+      capabilities: { ...identity.capabilities, "draft.generate": true },
+    };
+    const unavailable = {
+      ...detail("conversation-1"),
+      mode: "HUMAN" as const,
+      assignedOperatorId: identity.id,
+      assignedOperatorName: identity.name,
+      draftGenerateAvailable: false,
+      draftGenerateUnavailableReason: "PILOT_ASSIGNMENT_REQUIRED" as const,
+    };
+    const client = fakeClient();
+    const workbench = useOperatorWorkbench(client);
+    workbench.operator.value = enabledIdentity;
+    workbench.selectedConversationId.value = unavailable.id;
+    workbench.selectedConversation.value = unavailable;
+
+    await workbench.createDraft();
+
+    expect(workbench.canGenerateDraft.value).toBe(false);
+    expect(workbench.draftGenerateUnavailableReason.value).toBe(
+      "PILOT_ASSIGNMENT_REQUIRED",
+    );
+    expect(client.createDraft).not.toHaveBeenCalled();
+  });
+
+  it("replays an uncertain pilot event once with the same UUID", async () => {
+    vi.useFakeTimers();
+    installCrypto(["12121212-1212-4212-8212-121212121212"]);
+    const recordDraftPilotEvent = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("network uncertain"))
+      .mockResolvedValueOnce({
+        eventId: "event-1",
+        clientEventId: "12121212-1212-4212-8212-121212121212",
+        eventType: "VIEWED",
+        reasonCode: null,
+        occurredAt: "2026-08-31T00:00:00Z",
+      });
+    const workbench = useOperatorWorkbench(
+      fakeClient({ recordDraftPilotEvent }),
+    );
+    workbench.selectedConversationId.value = "conversation-1";
+    workbench.selectedConversation.value = detail("conversation-1");
+    workbench.draft.value = readyDraft("attempt-viewed");
+
+    workbench.recordDraftViewed();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recordDraftPilotEvent).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(recordDraftPilotEvent).toHaveBeenCalledTimes(2);
+    expect(recordDraftPilotEvent.mock.calls.map((call) => call[2])).toEqual([
+      "12121212-1212-4212-8212-121212121212",
+      "12121212-1212-4212-8212-121212121212",
+    ]);
+    expect(recordDraftPilotEvent.mock.calls[0].slice(3)).toEqual([
+      "VIEWED",
+      undefined,
+    ]);
+  });
+
+  it("reports inserted and dismissed actions without throwing", async () => {
+    installCrypto([
+      "13131313-1313-4313-8313-131313131313",
+      "14141414-1414-4414-8414-141414141414",
+    ]);
+    const recordDraftPilotEvent = vi.fn(async () => ({
+      eventId: "event-1",
+      clientEventId: "event-client",
+      eventType: "INSERTED" as const,
+      reasonCode: null,
+      occurredAt: "2026-08-31T00:00:00Z",
+    }));
+    const workbench = useOperatorWorkbench(
+      fakeClient({ recordDraftPilotEvent }),
+    );
+    workbench.selectedConversationId.value = "conversation-1";
+    workbench.selectedConversation.value = detail("conversation-1");
+    workbench.draft.value = readyDraft("attempt-actions");
+
+    workbench.recordDraftInserted();
+    workbench.dismissDraft("TONE_UNSUITABLE");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(
+      recordDraftPilotEvent.mock.calls.map((call) => call.slice(3)),
+    ).toEqual([
+      ["INSERTED", undefined],
+      ["DISMISSED", "TONE_UNSUITABLE"],
+    ]);
   });
 
   it("blocks stale Draft provenance and then permits explicit manual send", async () => {
