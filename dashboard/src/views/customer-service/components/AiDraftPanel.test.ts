@@ -35,7 +35,7 @@ describe("AiDraftPanel contract", () => {
 
   it("keeps insertion separate from the explicit P1 send action", () => {
     const insert = pageSource.match(
-      /function insertDraft\(\)[\s\S]*?\n}\n\nasync function sendComposer/,
+      /function insertDraft\(\)[\s\S]*?\r?\n}\r?\n\r?\nasync function sendComposer/,
     )?.[0];
     expect(insert).toContain("composer.value = currentDraft.content");
     expect(insert).not.toContain("sendMessage(");
