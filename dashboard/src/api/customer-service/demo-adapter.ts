@@ -11,6 +11,7 @@ import {
   type DraftDismissalReason,
   type DraftPilotEvent,
   type DraftPilotEventType,
+  type GenerationPreference,
   type MessageListQuery,
   type OperatorClient,
   type OperatorEvent,
@@ -311,12 +312,18 @@ export class DemoOperatorClient implements OperatorClient {
     conversationId: string,
     authorizationVersion: number,
     _clientRequestId: string,
+    generationPreference: GenerationPreference,
     signal?: AbortSignal,
   ): Promise<CreateDraftAccepted> {
     await wait(320, signal);
     const conversation = this.findConversation(conversationId);
     this.assertVersion(conversation, authorizationVersion);
     const attemptId = crypto.randomUUID();
+    const selectedProfile = conversation.customer.riskFlags.length
+      ? "clarify_safe_v1"
+      : generationPreference === "deep"
+      ? "deep_grounded_v1"
+      : "fast_grounded_v1";
     conversation.draft = {
       draftId: crypto.randomUUID(),
       attemptId,
@@ -354,6 +361,25 @@ export class DemoOperatorClient implements OperatorClient {
       state: "READY",
       stage: "FINALIZE",
       authorizationVersion: conversation.authorizationVersion,
+      requestedGenerationPreference: generationPreference,
+      selectedGenerationProfile: selectedProfile,
+      profileVersion: "v1",
+      routingReasonCodes:
+        selectedProfile === "clarify_safe_v1"
+          ? ["CUSTOMER_IDENTITY_UNVERIFIED"]
+          : selectedProfile === "deep_grounded_v1"
+          ? ["OPERATOR_REQUESTED_DEEP"]
+          : ["SIMPLE_SINGLE_QUESTION", "KNOWLEDGE_HIGH_CONFIDENCE"],
+      thinkingMode:
+        selectedProfile === "fast_grounded_v1" ? "disabled" : "enabled",
+      reasoningEffort: selectedProfile === "deep_grounded_v1" ? "high" : null,
+      maximumOutputTokens: 8192,
+      contextBudgetTokens:
+        selectedProfile === "fast_grounded_v1"
+          ? 16384
+          : selectedProfile === "deep_grounded_v1"
+          ? 131072
+          : 32768,
       errorCode: null,
       draft: conversation.draft,
     };
@@ -364,6 +390,7 @@ export class DemoOperatorClient implements OperatorClient {
       attemptId,
       state: "PENDING",
       authorizationVersion: conversation.authorizationVersion,
+      requestedGenerationPreference: generationPreference,
     };
   }
 

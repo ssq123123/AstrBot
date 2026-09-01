@@ -646,6 +646,18 @@ class ProviderOpenAIOfficial(Provider):
                 effective.get("response_format")
             ),
             "thinking_mode": cls._thinking_mode(effective),
+            "reasoning_effort": (
+                effective.get("reasoning_effort")
+                if effective.get("reasoning_effort")
+                in {
+                    "minimal",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                }
+                else None
+            ),
             "tools_enabled": bool(effective.get("tools")),
             "stream": effective.get("stream"),
             "sdk_max_retries": getattr(request_client, "max_retries", None),
@@ -683,6 +695,12 @@ class ProviderOpenAIOfficial(Provider):
                 payloads["tool_choice"] = payloads.get("tool_choice", "auto")
 
         enforced_max_tokens = payloads.get("max_tokens")
+        enforced_model = payloads.get("model")
+        enforced_profile_fields = {
+            key: payloads[key]
+            for key in ("response_format", "thinking", "reasoning_effort")
+            if key in payloads
+        }
         # 不在默认参数中的参数放在 extra_body 中
         extra_body = {}
         to_del = []
@@ -699,12 +717,34 @@ class ProviderOpenAIOfficial(Provider):
             extra_body.update(custom_extra_body)
         self._apply_provider_specific_request_overrides(payloads, extra_body)
 
+        if enforced_model is not None:
+            payloads["model"] = enforced_model
+            extra_body.pop("model", None)
+
         if enforced_max_tokens is not None:
             payloads["max_tokens"] = enforced_max_tokens
             for alias in ("max_completion_tokens", "max_output_tokens"):
                 payloads.pop(alias, None)
             for alias in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
                 extra_body.pop(alias, None)
+        for key, value in enforced_profile_fields.items():
+            if value is None:
+                payloads.pop(key, None)
+                extra_body.pop(key, None)
+            elif key in self.default_params:
+                payloads[key] = value
+                extra_body.pop(key, None)
+            else:
+                payloads.pop(key, None)
+                extra_body[key] = value
+        if "thinking" in enforced_profile_fields:
+            for alias in ("think", "enable_thinking", "thinking_mode", "reasoning"):
+                payloads.pop(alias, None)
+                extra_body.pop(alias, None)
+        if not tools:
+            for key in ("tools", "tool_choice", "functions", "function_call"):
+                payloads.pop(key, None)
+                extra_body.pop(key, None)
         extra_body.pop("stream", None)
 
         model = payloads.get("model", "").lower()
@@ -733,7 +773,11 @@ class ProviderOpenAIOfficial(Provider):
                 f"API 返回的 completion 类型错误：{type(completion)}: {completion}。",
             )
 
-        logger.debug(f"completion: {completion}")
+        logger.debug(
+            "OpenAI completion received: id=%s model=%s",
+            completion.id,
+            completion.model,
+        )
 
         llm_response = await self._parse_openai_completion(completion, tools)
         reasoning = llm_response.reasoning_content or ""
@@ -1110,7 +1154,11 @@ class ProviderOpenAIOfficial(Provider):
             and not llm_response.tools_call_args
             and not has_provider_tool_call
         ):
-            logger.error(f"OpenAI completion has no usable output: {completion}.")
+            logger.error(
+                "OpenAI completion has no usable output: id=%s finish_reason=%s",
+                completion.id,
+                choice.finish_reason,
+            )
             raise EmptyModelOutputError(
                 "OpenAI completion has no usable output. "
                 f"response_id={completion.id}, finish_reason={choice.finish_reason}"
@@ -1181,6 +1229,9 @@ class ProviderOpenAIOfficial(Provider):
             ):
                 raise ValueError("max_tokens must be a positive integer")
             payloads["max_tokens"] = maximum_tokens
+        for key in ("response_format", "thinking", "reasoning_effort"):
+            if key in kwargs:
+                payloads[key] = kwargs[key]
 
         self._finally_convert_payload(payloads)
 

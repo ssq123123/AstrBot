@@ -64,6 +64,19 @@
     "groundedSubtitle": "建议已关联知识依据，发送前仍需坐席确认",
     "generate": "生成建议",
     "regenerate": "重新生成",
+    "regenerateOriginal": "按原模式重新生成",
+    "regenerateDeep": "使用深度分析重新生成",
+    "generationPreference": "生成方式",
+    "preferences": {
+      "auto": "自动",
+      "fast": "快速",
+      "deep": "深度"
+    },
+    "profiles": {
+      "fast": "快速建议",
+      "deep": "深度分析",
+      "clarify": "安全澄清"
+    },
     "citations": "{count} 条知识引用",
     "riskNotes": "{count} 项风险提示",
     "citationMeta": "排序 {rank} · 相关度 {score}",

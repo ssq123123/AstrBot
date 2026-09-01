@@ -64,6 +64,19 @@
     "groundedSubtitle": "Подсказка основана на знаниях и требует проверки",
     "generate": "Создать",
     "regenerate": "Создать заново",
+    "regenerateOriginal": "Повторить в исходном режиме",
+    "regenerateDeep": "Повторить с глубоким анализом",
+    "generationPreference": "Режим генерации",
+    "preferences": {
+      "auto": "Автоматически",
+      "fast": "Быстро",
+      "deep": "Глубоко"
+    },
+    "profiles": {
+      "fast": "Быстрая подсказка",
+      "deep": "Глубокий анализ",
+      "clarify": "Безопасное уточнение"
+    },
     "citations": "Источники: {count}",
     "riskNotes": "Риски: {count}",
     "citationMeta": "Ранг {rank} · релевантность {score}",

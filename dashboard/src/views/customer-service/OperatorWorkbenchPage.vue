@@ -4,6 +4,7 @@ import { useDisplay } from "vuetify";
 import {
   OperatorApiError,
   type DraftDismissalReason,
+  type GenerationPreference,
 } from "@/api/customer-service/contracts";
 import { useModuleI18n } from "@/i18n/composables";
 import { useCustomizerStore } from "@/stores/customizer";
@@ -29,6 +30,7 @@ const {
   messagesLoading,
   draft,
   draftAttempt,
+  generationPreference,
   filter,
   search,
   loading,
@@ -268,8 +270,11 @@ async function releaseConversation() {
   }
 }
 
-async function generateDraft() {
-  await runAction(workbench.createDraft, tm("feedback.draftReady"));
+async function generateDraft(preference: GenerationPreference) {
+  await runAction(
+    () => workbench.createDraft(preference),
+    tm("feedback.draftReady"),
+  );
 }
 
 function insertDraft() {
@@ -568,6 +573,7 @@ onBeforeUnmount(() => {
             :enabled="selectedConversation.draftGenerateAvailable"
             :unavailable-reason="draftGenerateUnavailableReason"
             :dismissed="draftDismissalSubmitted"
+            v-model:generation-preference="generationPreference"
             @generate="generateDraft"
             @insert="insertDraft"
             @send="adoptAndSend"

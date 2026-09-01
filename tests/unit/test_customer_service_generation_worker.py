@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -79,8 +81,35 @@ def _headers() -> dict[str, str]:
 
 
 def _payload(
-    *, deadline_seconds: float = 10, maximum_output_tokens: int = 64
+    *,
+    deadline_seconds: float = 10,
+    selected_profile: str = "fast_grounded_v1",
 ) -> dict[str, Any]:
+    thinking_mode = "disabled" if selected_profile == "fast_grounded_v1" else "enabled"
+    reasoning_effort = "high" if selected_profile == "deep_grounded_v1" else None
+    profile_facts = {
+        "application_maximum_attempts": 1,
+        "maximum_output_tokens": 8192,
+        "model": "deepseek-v4-pro",
+        "profile_version": "v1",
+        "reasoning_effort": reasoning_effort,
+        "repair_call_count": 0,
+        "sdk_retry_count": 0,
+        "selected_profile": selected_profile,
+        "stream": False,
+        "structured_output": "json_object",
+        "thinking_mode": thinking_mode,
+        "tools_enabled": False,
+    }
+    encoded = json.dumps(
+        profile_facts, ensure_ascii=True, separators=(",", ":"), sort_keys=True
+    ).encode()
+    profile_digest = (
+        "sha-256:"
+        + base64.urlsafe_b64encode(hashlib.sha256(encoded).digest())
+        .rstrip(b"=")
+        .decode()
+    )
     return {
         "attempt_id": "attempt-1",
         "conversation_id": "conversation-1",
@@ -99,9 +128,14 @@ def _payload(
             }
         ],
         "allowed_risk_codes": ["POLICY_UNCERTAIN"],
-        "maximum_output_tokens": maximum_output_tokens,
+        "maximum_output_tokens": 8192,
         "reserved_input_tokens": 512,
-        "prompt_profile_version": "operator-ai-draft-v1",
+        "prompt_profile_version": "operator-ai-draft-dynamic-v1",
+        "selected_profile": selected_profile,
+        "profile_version": "v1",
+        "thinking_mode": thinking_mode,
+        "reasoning_effort": reasoning_effort,
+        "request_profile_digest": profile_digest,
         "generation_input_digest": (
             "sha-256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
         ),
@@ -113,17 +147,20 @@ def _payload(
 
 def _request_profile(
     *,
-    maximum_output_tokens: int = 64,
+    maximum_output_tokens: int = 8192,
     reasoning_content: str | None = None,
+    thinking_mode: str = "disabled",
+    reasoning_effort: str | None = None,
     **overrides: Any,
 ) -> dict[str, Any]:
     profile = {
-        "request_model_name": "model-exact",
-        "response_model_name": "model-exact-response",
+        "request_model_name": "deepseek-v4-pro",
+        "response_model_name": "deepseek-v4-pro",
         "maximum_output_tokens": maximum_output_tokens,
         "token_limit_field": "max_tokens",
-        "structured_output_mode": "none",
-        "thinking_mode": "default",
+        "structured_output_mode": "json_object",
+        "thinking_mode": thinking_mode,
+        "reasoning_effort": reasoning_effort,
         "tools_enabled": False,
         "stream": False,
         "sdk_max_retries": 0,
@@ -136,6 +173,25 @@ def _request_profile(
     }
     profile.update(overrides)
     return profile
+
+
+def _attested_profile(
+    *,
+    selected_profile: str = "fast_grounded_v1",
+    reasoning_content: str | None = None,
+) -> dict[str, Any]:
+    payload = _payload(selected_profile=selected_profile)
+    return {
+        **_request_profile(
+            reasoning_content=reasoning_content,
+            thinking_mode=payload["thinking_mode"],
+            reasoning_effort=payload["reasoning_effort"],
+        ),
+        "selected_profile": selected_profile,
+        "profile_version": "v1",
+        "repair_call_count": 0,
+        "request_profile_digest": payload["request_profile_digest"],
+    }
 
 
 def _completion(
@@ -265,7 +321,7 @@ def test_readiness_fails_closed_for_model_mcp_or_process_configuration() -> None
 
 
 def test_exact_provider_and_side_effect_free_call_contract() -> None:
-    provider = FakeProvider(_completion(reasoning_content="private reasoning"))
+    provider = FakeProvider(_completion())
     manager = FakeProviderManager(provider)
     app = create_generation_app(_settings(), manager)  # type: ignore[arg-type]
     with TestClient(app) as client:
@@ -279,7 +335,11 @@ def test_exact_provider_and_side_effect_free_call_contract() -> None:
     assert call["image_urls"] == []
     assert call["audio_urls"] == []
     assert call["request_max_retries"] == 1
-    assert call["max_tokens"] == 64
+    assert call["max_tokens"] == 8192
+    assert call["model"] == "deepseek-v4-pro"
+    assert call["response_format"] == {"type": "json_object"}
+    assert call["thinking"] == {"type": "disabled"}
+    assert call["reasoning_effort"] is None
     assert call["system_prompt"] == "Return strict JSON only."
     assert "How long is the warranty?" in call["prompt"]
     body = response.json()
@@ -288,19 +348,84 @@ def test_exact_provider_and_side_effect_free_call_contract() -> None:
         "used_ref_ids": ["ref-1"],
         "risk_flags": [],
         "provider_id": "provider-exact",
-        "model_name": "model-exact",
+        "model_name": "deepseek-v4-pro",
         "usage": {
             "input_tokens": 10,
             "cached_input_tokens": 2,
             "output_tokens": 5,
+            "reasoning_tokens": 0,
             "total_tokens": 17,
         },
         "finish_reason": None,
-        "request_profile": _request_profile(reasoning_content="private reasoning"),
+        "request_profile": _attested_profile(),
         "completed_at": body["completed_at"],
     }
     assert "raw_completion" not in response.text
     assert "private reasoning" not in response.text
+
+
+def test_deep_profile_enables_high_effort_without_returning_reasoning() -> None:
+    reasoning = "private reasoning"
+    provider = FakeProvider(
+        _completion(
+            reasoning_content=reasoning,
+            request_profile=_request_profile(
+                reasoning_content=reasoning,
+                thinking_mode="enabled",
+                reasoning_effort="high",
+            ),
+        )
+    )
+    app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), FakeProviderManager(provider)
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            GENERATION_PATH,
+            headers=_headers(),
+            json=_payload(selected_profile="deep_grounded_v1"),
+        )
+
+    assert response.status_code == 200
+    assert len(provider.calls) == 1
+    assert provider.calls[0]["max_tokens"] == 8192
+    assert provider.calls[0]["response_format"] == {"type": "json_object"}
+    assert provider.calls[0]["thinking"] == {"type": "enabled"}
+    assert provider.calls[0]["reasoning_effort"] == "high"
+    assert response.json()["request_profile"] == _attested_profile(
+        selected_profile="deep_grounded_v1", reasoning_content=reasoning
+    )
+    assert reasoning not in response.text
+
+
+def test_clarify_profile_enables_thinking_without_effort_or_second_call() -> None:
+    provider = FakeProvider(
+        _completion(
+            request_profile=_request_profile(
+                thinking_mode="enabled",
+                reasoning_effort=None,
+            )
+        )
+    )
+    app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), FakeProviderManager(provider)
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            GENERATION_PATH,
+            headers=_headers(),
+            json=_payload(selected_profile="clarify_safe_v1"),
+        )
+
+    assert response.status_code == 200
+    assert len(provider.calls) == 1
+    assert provider.calls[0]["max_tokens"] == 8192
+    assert provider.calls[0]["response_format"] == {"type": "json_object"}
+    assert provider.calls[0]["thinking"] == {"type": "enabled"}
+    assert provider.calls[0]["reasoning_effort"] is None
+    assert response.json()["request_profile"]["selected_profile"] == ("clarify_safe_v1")
 
 
 def test_auth_and_provider_id_fail_closed_before_generation() -> None:
@@ -449,7 +574,7 @@ def test_provider_without_verified_output_budget_support_fails_closed() -> None:
             {},
         ),
         (
-            _completion("truncated-json", output_tokens=64),
+            _completion("truncated-json", output_tokens=8_192),
             "OUTPUT_POSSIBLY_TRUNCATED",
             "truncation",
             {},
@@ -508,7 +633,7 @@ def test_output_validation_has_exact_bounded_diagnostics(
     }
     assert details["reason_code"] == reason_code
     assert details["validation_stage"] == validation_stage
-    assert details["maximum_output_tokens"] == 64
+    assert details["maximum_output_tokens"] == 8_192
     assert details["output_digest"].startswith("sha-256:")
     for name, value in expected_counts.items():
         assert details[name] == value
@@ -548,7 +673,7 @@ def test_worker_accepts_exact_8192_output_limit() -> None:
         response = client.post(
             GENERATION_PATH,
             headers=_headers(),
-            json=_payload(maximum_output_tokens=8_192),
+            json=_payload(),
         )
 
     assert response.status_code == 200
@@ -571,11 +696,14 @@ def test_worker_rejects_forged_or_inconsistent_request_profile() -> None:
 
     assert response.status_code == 422
     assert response.json()["code"] == "PROFILE_ATTESTATION_FAILED"
-    assert response.json()["request_profile"] == forged
+    assert response.json()["request_profile"]["tools_enabled"] is True
+    assert response.json()["request_profile"]["selected_profile"] == (
+        "fast_grounded_v1"
+    )
     assert len(provider.calls) == 1
 
 
-def test_model_name_has_independent_top_level_error() -> None:
+def test_configured_model_cannot_override_profile_model() -> None:
     provider = FakeProvider(_completion())
     provider.set_model("invalid\nmodel")
     app = create_generation_app(  # type: ignore[arg-type]
@@ -585,8 +713,9 @@ def test_model_name_has_independent_top_level_error() -> None:
     with TestClient(app) as client:
         response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
 
-    assert response.status_code == 422
-    assert response.json() == {"code": "GENERATION_MODEL_NAME_INVALID"}
+    assert response.status_code == 200
+    assert response.json()["model_name"] == "deepseek-v4-pro"
+    assert provider.calls[0]["model"] == "deepseek-v4-pro"
     assert len(provider.calls) == 1
 
 
@@ -623,7 +752,7 @@ def test_every_output_failure_remains_one_call_without_tool_execution() -> None:
 
 def test_provider_usage_over_budget_is_not_returned_as_billing_fact() -> None:
     completion = _completion()
-    completion.usage = TokenUsage(input_other=10, input_cached=2, output=65)
+    completion.usage = TokenUsage(input_other=10, input_cached=2, output=8_193)
     provider = FakeProvider(completion)
     app = create_generation_app(  # type: ignore[arg-type]
         _settings(), FakeProviderManager(provider)
@@ -633,7 +762,10 @@ def test_provider_usage_over_budget_is_not_returned_as_billing_fact() -> None:
         response = client.post(GENERATION_PATH, headers=_headers(), json=_payload())
 
     assert response.status_code == 422
-    assert response.json() == {"code": "GENERATION_USAGE_INVALID"}
+    assert response.json() == {
+        "code": "GENERATION_USAGE_INVALID",
+        "provider_call_started": True,
+    }
     assert len(provider.calls) == 1
 
 
@@ -649,5 +781,8 @@ def test_provider_timeout_is_uncertain_and_not_retried() -> None:
             json=_payload(deadline_seconds=0.05),
         )
     assert response.status_code == 504
-    assert response.json() == {"code": "GENERATION_PROVIDER_UNCERTAIN"}
+    assert response.json() == {
+        "code": "GENERATION_PROVIDER_UNCERTAIN",
+        "provider_call_started": True,
+    }
     assert len(provider.calls) == 1

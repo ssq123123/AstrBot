@@ -46,6 +46,19 @@ describe("AiDraftPanel contract", () => {
     expect(source).toContain(':disabled="!canSend || stale"');
   });
 
+  it("offers explicit profile preferences without exposing reasoning", () => {
+    expect(source).toContain('value="auto"');
+    expect(source).toContain('value="fast"');
+    expect(source).toContain('value="deep"');
+    expect(source).toContain("fast_grounded_v1");
+    expect(source).toContain("deep_grounded_v1");
+    expect(source).toContain("clarify_safe_v1");
+    expect(source).toContain("draft.regenerateOriginal");
+    expect(source).toContain("draft.regenerateDeep");
+    expect(source).not.toContain("reasoning_content");
+    expect(source).not.toContain("chain-of-thought");
+  });
+
   it("preserves stale composer text until explicit manual conversion", () => {
     expect(pageSource).toContain('v-if="insertedDraftIsStale"');
     expect(pageSource).toMatch(

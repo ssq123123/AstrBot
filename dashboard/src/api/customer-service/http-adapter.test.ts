@@ -199,6 +199,7 @@ describe("HttpOperatorClient", () => {
         "conversation-1",
         4,
         "11111111-1111-4111-8111-111111111111",
+        "auto",
       ),
     ).resolves.toMatchObject({ attemptId: "attempt-1", state: "PENDING" });
     await expect(
@@ -210,6 +211,7 @@ describe("HttpOperatorClient", () => {
     expect(JSON.parse(mock.history.post[0].data)).toEqual({
       authorization_version: 4,
       client_request_id: "11111111-1111-4111-8111-111111111111",
+      generation_preference: "auto",
     });
 
     await expect(client.retryMessage("message-1")).rejects.toMatchObject({

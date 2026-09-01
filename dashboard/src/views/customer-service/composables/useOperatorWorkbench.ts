@@ -11,6 +11,7 @@ import {
   type DraftAttempt,
   type DraftDismissalReason,
   type DraftPilotEventType,
+  type GenerationPreference,
   type OperatorCapability,
   type OperatorEvent,
   type OperatorIdentity,
@@ -29,7 +30,7 @@ function isAborted(error: unknown) {
 export const PENDING_SEND_STORAGE_KEY =
   "customer-service-operator-pending-send-v1";
 export const PENDING_DRAFT_CREATE_STORAGE_KEY =
-  "customer-service-operator-pending-draft-create-v1";
+  "customer-service-operator-pending-draft-create-v2";
 const PENDING_SEND_TTL_MS = 30 * 60 * 1000;
 const PENDING_SEND_MAX_STORAGE_LENGTH = 1024;
 const PENDING_DRAFT_CREATE_TTL_MS = 30 * 60 * 1000;
@@ -58,10 +59,11 @@ interface PendingSendRequest {
 }
 
 interface PendingDraftCreateRequest {
-  schemaVersion: 1;
+  schemaVersion: 2;
   conversationId: string;
   clientRequestId: string;
   originalAuthorizationVersion: number;
+  generationPreference: GenerationPreference;
   regeneratedFromDraftId?: string | null;
   state: "uncertain";
   createdAt: number;
@@ -177,13 +179,16 @@ function isPendingDraftCreateRequest(
   const candidate = value as Partial<PendingDraftCreateRequest>;
   const keys = Object.keys(candidate);
   return (
-    (keys.length === 6 || keys.length === 7) &&
-    candidate.schemaVersion === 1 &&
+    (keys.length === 7 || keys.length === 8) &&
+    candidate.schemaVersion === 2 &&
     isBoundedCoordinate(candidate.conversationId, 128) &&
     typeof candidate.clientRequestId === "string" &&
     CLIENT_REQUEST_ID_PATTERN.test(candidate.clientRequestId) &&
     Number.isSafeInteger(candidate.originalAuthorizationVersion) &&
     Number(candidate.originalAuthorizationVersion) >= 1 &&
+    ["auto", "fast", "deep"].includes(
+      candidate.generationPreference as string,
+    ) &&
     (candidate.regeneratedFromDraftId === undefined ||
       candidate.regeneratedFromDraftId === null ||
       isBoundedCoordinate(candidate.regeneratedFromDraftId, 36)) &&
@@ -312,6 +317,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
   const messagesHaveMore = ref(false);
   const draft = ref<AiDraft | null>(null);
   const draftAttempt = ref<DraftAttempt | null>(null);
+  const generationPreference = ref<GenerationPreference>("auto");
   const filter = ref<ConversationFilter>("all");
   const search = ref("");
   const loading = ref(true);
@@ -894,7 +900,9 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
     );
   }
 
-  async function createDraft() {
+  async function createDraft(
+    requestedPreference: GenerationPreference = generationPreference.value,
+  ) {
     const conversation = selectedConversation.value;
     if (
       !conversation ||
@@ -933,10 +941,11 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
       }
       if (!pendingDraftCreateRequest) {
         pendingDraftCreateRequest = {
-          schemaVersion: 1,
+          schemaVersion: 2,
           conversationId: conversation.id,
           clientRequestId: crypto.randomUUID(),
           originalAuthorizationVersion: conversation.authorizationVersion,
+          generationPreference: requestedPreference,
           regeneratedFromDraftId,
           state: "uncertain",
           createdAt: Date.now(),
@@ -948,6 +957,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
         conversation.id,
         request.originalAuthorizationVersion,
         request.clientRequestId,
+        request.generationPreference,
         controller.signal,
       );
       if (request.regeneratedFromDraftId) {
@@ -969,6 +979,16 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
         state: accepted.state,
         stage: "RETRIEVAL",
         authorizationVersion: accepted.authorizationVersion,
+        requestedGenerationPreference:
+          accepted.requestedGenerationPreference ??
+          request.generationPreference,
+        selectedGenerationProfile: null,
+        profileVersion: null,
+        routingReasonCodes: [],
+        thinkingMode: null,
+        reasoningEffort: null,
+        maximumOutputTokens: null,
+        contextBudgetTokens: null,
         errorCode: null,
         draft: null,
       };
@@ -1214,6 +1234,7 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
     messagesHaveMore,
     draft,
     draftAttempt,
+    generationPreference,
     filter,
     search,
     loading,

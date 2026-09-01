@@ -170,8 +170,16 @@ async def test_effective_8192_request_profile_uses_final_sdk_payload(monkeypatch
                 "max_completion_tokens": 999,
                 "max_output_tokens": 999,
                 "stream": True,
-                "response_format": {"type": "json_object"},
-                "thinking": {"type": "disabled"},
+                "response_format": {"type": "json_schema"},
+                "thinking": {"type": "enabled"},
+                "reasoning_effort": "high",
+                "think": True,
+                "reasoning": {"effort": "high"},
+                "model": "deployment-default-model",
+                "tools": [{"type": "function", "function": {"name": "unsafe"}}],
+                "tool_choice": "auto",
+                "functions": [{"name": "legacy-unsafe"}],
+                "function_call": "auto",
             },
         }
     )
@@ -196,6 +204,9 @@ async def test_effective_8192_request_profile_uses_final_sdk_payload(monkeypatch
                 "max_tokens": 8_192,
                 "max_completion_tokens": 7,
                 "max_output_tokens": 8,
+                "response_format": {"type": "json_object"},
+                "thinking": {"type": "disabled"},
+                "reasoning_effort": None,
             },
             tools=None,
             request_max_retries=1,
@@ -204,14 +215,13 @@ async def test_effective_8192_request_profile_uses_final_sdk_payload(monkeypatch
         await provider.terminate()
 
     assert captured["max_tokens"] == 8_192
+    assert captured["model"] == "deepseek-v4-pro"
     assert captured["stream"] is False
     assert "max_completion_tokens" not in captured
     assert "max_output_tokens" not in captured
     assert "tools" not in captured
-    assert captured["extra_body"] == {
-        "response_format": {"type": "json_object"},
-        "thinking": {"type": "disabled"},
-    }
+    assert captured["response_format"] == {"type": "json_object"}
+    assert captured["extra_body"] == {"thinking": {"type": "disabled"}}
     assert result.request_profile == {
         "request_model_name": "deepseek-v4-pro",
         "response_model_name": "deepseek-v4-pro-202608",
@@ -219,6 +229,7 @@ async def test_effective_8192_request_profile_uses_final_sdk_payload(monkeypatch
         "token_limit_field": "max_tokens",
         "structured_output_mode": "json_object",
         "thinking_mode": "disabled",
+        "reasoning_effort": None,
         "tools_enabled": False,
         "stream": False,
         "sdk_max_retries": 0,
@@ -263,9 +274,7 @@ def test_thinking_mode_is_normalized_only_from_effective_request(
 def test_structured_output_mode_is_normalized_from_response_format(
     response_format: object, expected: str
 ) -> None:
-    assert (
-        ProviderOpenAIOfficial._structured_output_mode(response_format) == expected
-    )
+    assert ProviderOpenAIOfficial._structured_output_mode(response_format) == expected
 
 
 @pytest.mark.asyncio

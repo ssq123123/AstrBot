@@ -9,6 +9,7 @@ import {
   type ConversationSummary,
   type CursorPage,
   type CreateDraftAccepted,
+  type GenerationPreference,
   type DraftAttempt,
   type DraftDismissalReason,
   type DraftPilotEvent,
@@ -205,6 +206,7 @@ export class HttpOperatorClient implements OperatorClient {
     conversationId: string,
     authorizationVersion: number,
     clientRequestId: string,
+    generationPreference: GenerationPreference,
     signal?: AbortSignal,
   ): Promise<CreateDraftAccepted> {
     try {
@@ -215,6 +217,7 @@ export class HttpOperatorClient implements OperatorClient {
         {
           authorization_version: authorizationVersion,
           client_request_id: clientRequestId,
+          generation_preference: generationPreference,
         },
         requestConfig(signal),
       );

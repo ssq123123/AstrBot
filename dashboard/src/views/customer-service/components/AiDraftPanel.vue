@@ -5,6 +5,7 @@ import type {
   DraftAttempt,
   DraftDismissalReason,
   DraftGenerateUnavailableReason,
+  GenerationPreference,
 } from "@/api/customer-service/contracts";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 
@@ -19,10 +20,12 @@ const props = defineProps<{
   enabled: boolean;
   unavailableReason: DraftGenerateUnavailableReason | null;
   dismissed: boolean;
+  generationPreference: GenerationPreference;
 }>();
 
 const emit = defineEmits<{
-  generate: [];
+  generate: [preference: GenerationPreference];
+  "update:generationPreference": [preference: GenerationPreference];
   insert: [];
   send: [];
   viewed: [];
@@ -77,6 +80,27 @@ const groundingPresentation = computed(() => {
     partial: { label: tm("draft.grounding.partial"), color: "warning" },
     ungrounded: { label: tm("draft.grounding.ungrounded"), color: "error" },
   }[grounding];
+});
+
+const profilePresentation = computed(() => {
+  const profile = props.attempt?.selectedGenerationProfile;
+  if (!profile) {
+    return null;
+  }
+  return {
+    fast_grounded_v1: {
+      label: tm("draft.profiles.fast"),
+      color: "success",
+    },
+    deep_grounded_v1: {
+      label: tm("draft.profiles.deep"),
+      color: "info",
+    },
+    clarify_safe_v1: {
+      label: tm("draft.profiles.clarify"),
+      color: "warning",
+    },
+  }[profile];
 });
 
 const lifecyclePresentation = computed(() => {
@@ -152,6 +176,14 @@ function formatCreatedAt(value: string) {
       <div class="draft-header-actions">
         <template v-if="draft">
           <v-chip
+            v-if="profilePresentation"
+            size="x-small"
+            variant="flat"
+            :color="profilePresentation.color"
+          >
+            {{ profilePresentation.label }}
+          </v-chip>
+          <v-chip
             size="x-small"
             variant="tonal"
             :color="riskPresentation.color"
@@ -177,22 +209,76 @@ function formatCreatedAt(value: string) {
         >
           {{ lifecyclePresentation.label }}
         </v-chip>
+        <v-menu v-if="draft || attempt" location="bottom end">
+          <template #activator="{ props: menuProps }">
+            <v-btn
+              v-bind="menuProps"
+              size="small"
+              variant="tonal"
+              color="primary"
+              :loading="loading"
+              :disabled="!canGenerate"
+              prepend-icon="mdi-refresh"
+            >
+              {{ tm("draft.regenerate") }}
+            </v-btn>
+          </template>
+          <v-list density="compact" min-width="250">
+            <v-list-item
+              prepend-icon="mdi-history"
+              :title="tm('draft.regenerateOriginal')"
+              @click="
+                emit(
+                  'generate',
+                  attempt?.requestedGenerationPreference ??
+                    generationPreference,
+                )
+              "
+            />
+            <v-list-item
+              prepend-icon="mdi-brain"
+              :title="tm('draft.regenerateDeep')"
+              @click="emit('generate', 'deep')"
+            />
+          </v-list>
+        </v-menu>
         <v-btn
+          v-else
           size="small"
           variant="tonal"
           color="primary"
           :loading="loading"
           :disabled="!canGenerate"
           :title="!enabled ? unavailableMessage : undefined"
-          :prepend-icon="
-            draft || attempt ? 'mdi-refresh' : 'mdi-creation-outline'
-          "
-          @click="emit('generate')"
+          prepend-icon="mdi-creation-outline"
+          @click="emit('generate', generationPreference)"
         >
-          {{ draft || attempt ? tm("draft.regenerate") : tm("draft.generate") }}
+          {{ tm("draft.generate") }}
         </v-btn>
       </div>
     </header>
+
+    <div class="draft-preference">
+      <span>{{ tm("draft.generationPreference") }}</span>
+      <v-btn-toggle
+        :model-value="generationPreference"
+        mandatory
+        density="compact"
+        variant="outlined"
+        divided
+        @update:model-value="emit('update:generationPreference', $event)"
+      >
+        <v-btn size="x-small" value="auto">{{
+          tm("draft.preferences.auto")
+        }}</v-btn>
+        <v-btn size="x-small" value="fast">{{
+          tm("draft.preferences.fast")
+        }}</v-btn>
+        <v-btn size="x-small" value="deep">{{
+          tm("draft.preferences.deep")
+        }}</v-btn>
+      </v-btn-toggle>
+    </div>
 
     <div v-if="!enabled" class="draft-capability-note">
       <v-icon icon="mdi-information-outline" size="15" />
@@ -394,6 +480,17 @@ function formatCreatedAt(value: string) {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
+}
+
+.draft-preference {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 18px 12px;
+  color: rgba(var(--v-theme-on-surface), 0.68);
+  font-size: 0.76rem;
+  font-weight: 650;
 }
 
 .draft-header-actions time {

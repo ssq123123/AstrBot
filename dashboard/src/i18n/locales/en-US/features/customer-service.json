@@ -64,6 +64,19 @@
     "groundedSubtitle": "Grounded guidance; operator review is still required",
     "generate": "Generate",
     "regenerate": "Regenerate",
+    "regenerateOriginal": "Regenerate with original mode",
+    "regenerateDeep": "Regenerate with deep analysis",
+    "generationPreference": "Generation mode",
+    "preferences": {
+      "auto": "Automatic",
+      "fast": "Fast",
+      "deep": "Deep"
+    },
+    "profiles": {
+      "fast": "Fast suggestion",
+      "deep": "Deep analysis",
+      "clarify": "Safe clarification"
+    },
     "citations": "{count} citations",
     "riskNotes": "{count} risk notes",
     "citationMeta": "Rank {rank} · relevance {score}",

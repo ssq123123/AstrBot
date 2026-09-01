@@ -11,7 +11,7 @@ import logging
 import os
 import re
 import secrets
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -42,7 +42,7 @@ GENERATION_READY_PATH = "/internal/customer-service/v1/generation-ready"
 GENERATION_IDENTITY = "customer-service"
 GENERATION_AUDIENCE = "astrbot-generation-worker"
 GENERATION_SCOPE = "customer-service.generate-draft"
-MAXIMUM_REQUEST_BYTES = 131_072
+MAXIMUM_REQUEST_BYTES = 2_097_152
 _TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
 _VISIBLE_ID_PATTERN = re.compile(r"^[\x21-\x7e]{1,128}$")
 _DIGEST_PATTERN = re.compile(r"^sha-256:[A-Za-z0-9_-]{43}$")
@@ -88,6 +88,13 @@ OutputValidationStage = Literal[
 NormalizedFinishReason = Literal["stop", "length", "tool_call", "unknown"]
 StructuredOutputMode = Literal["none", "json_object", "json_schema", "unknown"]
 ThinkingMode = Literal["default", "disabled", "enabled", "unknown"]
+SelectedGenerationProfile = Literal[
+    "fast_grounded_v1", "deep_grounded_v1", "clarify_safe_v1"
+]
+ReasoningEffort = Literal["high"]
+PROFILE_VERSION = "v1"
+PROFILE_MODEL = "deepseek-v4-pro"
+PROFILE_OUTPUT_TOKENS = 8_192
 
 
 def _configure_generation_logging() -> None:
@@ -140,7 +147,7 @@ class GenerationContextItem(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     role: str = Field(min_length=1, max_length=32)
-    content: str = Field(max_length=2_000)
+    content: str = Field(max_length=1_048_576)
 
 
 class GenerationReferenceInput(BaseModel):
@@ -160,12 +167,17 @@ class GenerateDraftRequest(BaseModel):
     conversation_id: BoundedId
     expected_authorization_version: int = Field(ge=1, le=9_007_199_254_740_991)
     system_prompt: str = Field(min_length=1, max_length=4_096)
-    conversation_context: list[GenerationContextItem] = Field(max_length=24)
+    conversation_context: list[GenerationContextItem] = Field(max_length=513)
     references: list[GenerationReferenceInput] = Field(max_length=12)
     allowed_risk_codes: list[RiskCode] = Field(max_length=20)
     maximum_output_tokens: int = Field(ge=1, le=8_192)
     reserved_input_tokens: int = Field(ge=1, le=1_048_576)
     prompt_profile_version: str = Field(min_length=1, max_length=64)
+    selected_profile: SelectedGenerationProfile
+    profile_version: str = Field(min_length=1, max_length=16)
+    thinking_mode: Literal["disabled", "enabled"]
+    reasoning_effort: ReasoningEffort | None
+    request_profile_digest: str = Field(pattern=_DIGEST_PATTERN.pattern)
     generation_input_digest: str = Field(pattern=_DIGEST_PATTERN.pattern)
     deadline: AwareDatetime
 
@@ -184,6 +196,7 @@ class GenerationUsageResponse(BaseModel):
     input_tokens: int = Field(ge=0, le=9_007_199_254_740_991)
     cached_input_tokens: int = Field(ge=0, le=9_007_199_254_740_991)
     output_tokens: int = Field(ge=0, le=9_007_199_254_740_991)
+    reasoning_tokens: int = Field(ge=0, le=9_007_199_254_740_991)
     total_tokens: int = Field(ge=0, le=9_007_199_254_740_991)
 
 
@@ -198,10 +211,14 @@ class GenerationRequestProfile(BaseModel):
     token_limit_field: Literal["max_tokens", "unknown"]
     structured_output_mode: StructuredOutputMode
     thinking_mode: ThinkingMode
+    reasoning_effort: ReasoningEffort | None = None
+    selected_profile: SelectedGenerationProfile
+    profile_version: str = Field(min_length=1, max_length=16)
     tools_enabled: bool
     stream: bool
     sdk_max_retries: int | None = Field(default=None, ge=0, le=100)
     application_maximum_attempts: int | None = Field(default=None, ge=1, le=100)
+    repair_call_count: int = Field(ge=0, le=100)
     reasoning_content_present: bool
     reasoning_characters: int = Field(ge=0, le=9_007_199_254_740_991)
     request_profile_digest: str = Field(pattern=_DIGEST_PATTERN.pattern)
@@ -210,12 +227,16 @@ class GenerationRequestProfile(BaseModel):
     def validate_safe_facts(self) -> GenerationRequestProfile:
         for model_name in (self.request_model_name, self.response_model_name):
             if model_name is not None and (
-                not model_name
-                or re.search(r"[\x00-\x1f\x7f]", model_name) is not None
+                not model_name or re.search(r"[\x00-\x1f\x7f]", model_name) is not None
             ):
                 raise ValueError("request profile model name is invalid")
         if self.reasoning_content_present != (self.reasoning_characters > 0):
             raise ValueError("reasoning presence and length do not match")
+        if self.selected_profile == "deep_grounded_v1":
+            if self.thinking_mode != "enabled" or self.reasoning_effort != "high":
+                raise ValueError("deep profile requires enabled high-effort reasoning")
+        elif self.reasoning_effort is not None:
+            raise ValueError("only the deep profile accepts reasoning effort")
         return self
 
 
@@ -372,6 +393,7 @@ def _error(
     details: _OutputValidationDetails | None = None,
     usage: GenerationUsageResponse | None = None,
     request_profile: GenerationRequestProfile | None = None,
+    provider_call_started: bool | None = None,
 ) -> JSONResponse:
     """Build a content-free safe error response.
 
@@ -383,6 +405,8 @@ def _error(
         Bounded JSON error response.
     """
     body: dict[str, Any] = {"code": code}
+    if provider_call_started is not None:
+        body["provider_call_started"] = provider_call_started
     if details is not None:
         body["details"] = details.model_dump(mode="json")
     if usage is not None:
@@ -562,6 +586,43 @@ def create_generation_app(
         reference_ids = [item.ref_id for item in payload.references]
         if len(set(reference_ids)) != len(reference_ids):
             return _error("GENERATION_REQUEST_INVALID", 422)
+        expected_controls = {
+            "fast_grounded_v1": ("disabled", None),
+            "deep_grounded_v1": ("enabled", "high"),
+            "clarify_safe_v1": ("enabled", None),
+        }
+        expected_thinking, expected_effort = expected_controls[payload.selected_profile]
+        profile_facts = {
+            "application_maximum_attempts": 1,
+            "maximum_output_tokens": PROFILE_OUTPUT_TOKENS,
+            "model": PROFILE_MODEL,
+            "profile_version": PROFILE_VERSION,
+            "reasoning_effort": expected_effort,
+            "repair_call_count": 0,
+            "sdk_retry_count": 0,
+            "selected_profile": payload.selected_profile,
+            "stream": False,
+            "structured_output": "json_object",
+            "thinking_mode": expected_thinking,
+            "tools_enabled": False,
+        }
+        encoded_profile = json.dumps(
+            profile_facts,
+            ensure_ascii=True,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+        expected_profile_digest = "sha-256:" + base64.urlsafe_b64encode(
+            hashlib.sha256(encoded_profile).digest()
+        ).rstrip(b"=").decode("ascii")
+        if (
+            payload.profile_version != PROFILE_VERSION
+            or payload.thinking_mode != expected_thinking
+            or payload.reasoning_effort != expected_effort
+            or payload.maximum_output_tokens != PROFILE_OUTPUT_TOKENS
+            or payload.request_profile_digest != expected_profile_digest
+        ):
+            return _error("GENERATION_PROFILE_INVALID", 422)
 
         manager: ProviderManager = request.app.state.provider_manager
         resolved = await manager.get_provider_by_id(settings.provider_id)
@@ -598,18 +659,44 @@ def create_generation_app(
                     image_urls=[],
                     audio_urls=[],
                     request_max_retries=1,
-                    max_tokens=payload.maximum_output_tokens,
+                    model=PROFILE_MODEL,
+                    max_tokens=PROFILE_OUTPUT_TOKENS,
+                    response_format={"type": "json_object"},
+                    thinking={"type": payload.thinking_mode},
+                    reasoning_effort=payload.reasoning_effort,
                 )
         except TimeoutError:
-            return _error("GENERATION_PROVIDER_UNCERTAIN", 504)
+            return _error(
+                "GENERATION_PROVIDER_UNCERTAIN",
+                504,
+                provider_call_started=True,
+            )
         except Exception:
-            return _error("GENERATION_PROVIDER_UNCERTAIN", 503)
+            return _error(
+                "GENERATION_PROVIDER_UNCERTAIN",
+                503,
+                provider_call_started=True,
+            )
         try:
+            raw_request_profile = completion.request_profile
+            if not isinstance(raw_request_profile, Mapping):
+                raise TypeError
             request_profile = GenerationRequestProfile.model_validate(
-                completion.request_profile, strict=True
+                {
+                    **raw_request_profile,
+                    "selected_profile": payload.selected_profile,
+                    "profile_version": payload.profile_version,
+                    "repair_call_count": 0,
+                    "request_profile_digest": payload.request_profile_digest,
+                },
+                strict=True,
             )
         except (ValidationError, ValueError, TypeError):
-            return _error("PROFILE_ATTESTATION_FAILED", 422)
+            return _error(
+                "PROFILE_ATTESTATION_FAILED",
+                422,
+                provider_call_started=True,
+            )
         reasoning_content = (
             completion.reasoning_content
             if isinstance(completion.reasoning_content, str)
@@ -617,20 +704,33 @@ def create_generation_app(
         )
         if (
             request_profile.request_model_name is None
-            or request_profile.maximum_output_tokens
-            != payload.maximum_output_tokens
+            or request_profile.request_model_name != PROFILE_MODEL
+            or request_profile.response_model_name != PROFILE_MODEL
+            or request_profile.maximum_output_tokens != PROFILE_OUTPUT_TOKENS
             or request_profile.token_limit_field != "max_tokens"
             or request_profile.tools_enabled is not False
             or request_profile.stream is not False
             or request_profile.sdk_max_retries != 0
             or request_profile.application_maximum_attempts != 1
+            or request_profile.repair_call_count != 0
+            or request_profile.structured_output_mode != "json_object"
+            or request_profile.thinking_mode != payload.thinking_mode
+            or request_profile.reasoning_effort != payload.reasoning_effort
+            or request_profile.selected_profile != payload.selected_profile
+            or request_profile.profile_version != payload.profile_version
+            or request_profile.request_profile_digest != payload.request_profile_digest
             or request_profile.reasoning_content_present != bool(reasoning_content)
             or request_profile.reasoning_characters != len(reasoning_content)
+            or (
+                payload.selected_profile == "fast_grounded_v1"
+                and bool(reasoning_content)
+            )
         ):
             return _error(
                 "PROFILE_ATTESTATION_FAILED",
                 422,
                 request_profile=request_profile,
+                provider_call_started=True,
             )
         completion_text = (
             completion.completion_text
@@ -653,6 +753,16 @@ def create_generation_app(
             and not isinstance(usage.output, bool)
             and 0 <= usage.output <= 9_007_199_254_740_991
             else None
+        )
+        raw_usage = getattr(completion.raw_completion, "usage", None)
+        completion_details = getattr(raw_usage, "completion_tokens_details", None)
+        raw_reasoning_tokens = getattr(completion_details, "reasoning_tokens", 0)
+        reasoning_tokens = (
+            raw_reasoning_tokens
+            if isinstance(raw_reasoning_tokens, int)
+            and not isinstance(raw_reasoning_tokens, bool)
+            and raw_reasoning_tokens >= 0
+            else 0
         )
         output_characters = (
             len(completion_text) if completion_text is not None else None
@@ -678,6 +788,7 @@ def create_generation_app(
             )
             and usage.input <= payload.reserved_input_tokens
             and usage.output <= payload.maximum_output_tokens
+            and reasoning_tokens <= usage.output
             and usage.total
             <= payload.reserved_input_tokens + payload.maximum_output_tokens
         ):
@@ -685,6 +796,7 @@ def create_generation_app(
                 input_tokens=usage.input_other,
                 cached_input_tokens=usage.input_cached,
                 output_tokens=usage.output,
+                reasoning_tokens=reasoning_tokens,
                 total_tokens=usage.total,
             )
         try:
@@ -813,17 +925,26 @@ def create_generation_app(
                 ),
                 usage=usage_response,
                 request_profile=request_profile,
+                provider_call_started=True,
             )
-        model_name = resolved.get_model()
+        model_name = request_profile.response_model_name
         if (
             not isinstance(model_name, str)
             or not model_name
             or len(model_name) > 256
             or re.search(r"[\x00-\x1f\x7f]", model_name) is not None
         ):
-            return _error("GENERATION_MODEL_NAME_INVALID", 422)
+            return _error(
+                "GENERATION_MODEL_NAME_INVALID",
+                422,
+                provider_call_started=True,
+            )
         if usage_response is None:
-            return _error("GENERATION_USAGE_INVALID", 422)
+            return _error(
+                "GENERATION_USAGE_INVALID",
+                422,
+                provider_call_started=True,
+            )
         response = GenerateDraftResponse(
             text=model_output.text,
             used_ref_ids=model_output.used_ref_ids,

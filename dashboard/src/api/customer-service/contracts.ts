@@ -164,6 +164,11 @@ export type DraftAttemptState =
   | "UNKNOWN"
   | "STALE";
 export type DraftAttemptStage = "RETRIEVAL" | "GENERATION" | "FINALIZE";
+export type GenerationPreference = "auto" | "fast" | "deep";
+export type GenerationProfile =
+  | "fast_grounded_v1"
+  | "deep_grounded_v1"
+  | "clarify_safe_v1";
 
 export interface AiDraft {
   draftId: string;
@@ -182,6 +187,7 @@ export interface CreateDraftAccepted {
   attemptId: string;
   state: "PENDING";
   authorizationVersion: number;
+  requestedGenerationPreference?: GenerationPreference;
 }
 
 export interface DraftAttempt {
@@ -189,6 +195,14 @@ export interface DraftAttempt {
   state: DraftAttemptState;
   stage: DraftAttemptStage;
   authorizationVersion: number;
+  requestedGenerationPreference?: GenerationPreference;
+  selectedGenerationProfile?: GenerationProfile | null;
+  profileVersion?: string | null;
+  routingReasonCodes?: string[];
+  thinkingMode?: "disabled" | "enabled" | null;
+  reasoningEffort?: "high" | null;
+  maximumOutputTokens?: number | null;
+  contextBudgetTokens?: number | null;
   errorCode: string | null;
   draft: AiDraft | null;
 }
@@ -278,6 +292,7 @@ export interface OperatorClient {
     conversationId: string,
     authorizationVersion: number,
     clientRequestId: string,
+    generationPreference: GenerationPreference,
     signal?: AbortSignal,
   ): Promise<CreateDraftAccepted>;
   getDraftAttempt(

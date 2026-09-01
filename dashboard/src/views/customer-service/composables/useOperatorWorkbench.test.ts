@@ -405,14 +405,21 @@ describe("useOperatorWorkbench", () => {
     };
     const oldDraft = readyDraft("attempt-old");
     const order: string[] = [];
-    const createDraft = vi.fn(async () => {
-      order.push("accepted");
-      return {
-        attemptId: "attempt-new",
-        state: "PENDING" as const,
-        authorizationVersion: 4,
-      };
-    });
+    const createDraft = vi.fn(
+      async (
+        _conversationId: string,
+        _authorizationVersion: number,
+        _clientRequestId: string,
+        _generationPreference: "auto" | "fast" | "deep",
+      ) => {
+        order.push("accepted");
+        return {
+          attemptId: "attempt-new",
+          state: "PENDING" as const,
+          authorizationVersion: 4,
+        };
+      },
+    );
     const getDraftAttempt = vi.fn(async () => ({
       attemptId: "attempt-new",
       state: "READY" as const,
@@ -439,9 +446,11 @@ describe("useOperatorWorkbench", () => {
     workbench.selectedConversation.value = claimed;
     workbench.draft.value = oldDraft;
 
-    await workbench.createDraft();
+    await workbench.createDraft("deep");
     await Promise.resolve();
 
+    expect(createDraft).toHaveBeenCalledTimes(1);
+    expect(createDraft.mock.calls[0][3]).toBe("deep");
     expect(order.slice(0, 2)).toEqual(["accepted", "regenerated"]);
     expect(recordDraftPilotEvent).toHaveBeenCalledWith(
       claimed.id,
@@ -875,10 +884,11 @@ describe("useOperatorWorkbench", () => {
     expect(stored?.length).toBeLessThanOrEqual(1024);
     expect(stored).not.toContain("Grounded operator guidance");
     expect(JSON.parse(stored || "{}")).toEqual({
-      schemaVersion: 1,
+      schemaVersion: 2,
       conversationId: claimed.id,
       clientRequestId: "11111111-1111-4111-8111-111111111111",
       originalAuthorizationVersion: 4,
+      generationPreference: "auto",
       regeneratedFromDraftId: null,
       state: "uncertain",
       createdAt: expect.any(Number),
