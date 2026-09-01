@@ -135,7 +135,7 @@ def _payload(
         "profile_version": "v1",
         "thinking_mode": thinking_mode,
         "reasoning_effort": reasoning_effort,
-        "request_profile_digest": profile_digest,
+        "expected_profile_digest": profile_digest,
         "generation_input_digest": (
             "sha-256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
         ),
@@ -167,7 +167,7 @@ def _request_profile(
         "application_maximum_attempts": 1,
         "reasoning_content_present": bool(reasoning_content),
         "reasoning_characters": len(reasoning_content or ""),
-        "request_profile_digest": (
+        "effective_request_profile_digest": (
             "sha-256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
         ),
     }
@@ -190,7 +190,7 @@ def _attested_profile(
         "selected_profile": selected_profile,
         "profile_version": "v1",
         "repair_call_count": 0,
-        "request_profile_digest": payload["request_profile_digest"],
+        "expected_profile_digest": payload["expected_profile_digest"],
     }
 
 
@@ -362,6 +362,28 @@ def test_exact_provider_and_side_effect_free_call_contract() -> None:
     }
     assert "raw_completion" not in response.text
     assert "private reasoning" not in response.text
+
+
+def test_worker_preserves_effective_digest_instead_of_overwriting_it() -> None:
+    provider = FakeProvider(_completion())
+    app = create_generation_app(  # type: ignore[arg-type]
+        _settings(), FakeProviderManager(provider)
+    )
+    payload = _payload()
+
+    with TestClient(app) as client:
+        response = client.post(GENERATION_PATH, headers=_headers(), json=payload)
+
+    assert response.status_code == 200
+    profile = response.json()["request_profile"]
+    assert profile["expected_profile_digest"] == payload["expected_profile_digest"]
+    assert profile["effective_request_profile_digest"] == (
+        "sha-256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+    )
+    assert (
+        profile["effective_request_profile_digest"]
+        != profile["expected_profile_digest"]
+    )
 
 
 def test_deep_profile_enables_high_effort_without_returning_reasoning() -> None:

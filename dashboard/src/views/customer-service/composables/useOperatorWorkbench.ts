@@ -989,6 +989,12 @@ export function useOperatorWorkbench(clientOverride?: OperatorClient) {
         reasoningEffort: null,
         maximumOutputTokens: null,
         contextBudgetTokens: null,
+        expectedProfileDigest: null,
+        effectiveRequestProfileDigest: null,
+        actualModelName: null,
+        actualThinkingMode: null,
+        actualStructuredOutputMode: null,
+        actualMaximumOutputTokens: null,
         errorCode: null,
         draft: null,
       };

@@ -1,5 +1,7 @@
+import asyncio
 import base64
 import builtins
+import copy
 import json
 from io import BytesIO
 from types import SimpleNamespace
@@ -236,9 +238,13 @@ async def test_effective_8192_request_profile_uses_final_sdk_payload(monkeypatch
         "application_maximum_attempts": 1,
         "reasoning_content_present": False,
         "reasoning_characters": 0,
-        "request_profile_digest": result.request_profile["request_profile_digest"],
+        "effective_request_profile_digest": result.request_profile[
+            "effective_request_profile_digest"
+        ],
     }
-    assert result.request_profile["request_profile_digest"].startswith("sha-256:")
+    assert result.request_profile["effective_request_profile_digest"].startswith(
+        "sha-256:"
+    )
 
 
 @pytest.mark.parametrize(
@@ -278,7 +284,7 @@ def test_structured_output_mode_is_normalized_from_response_format(
 
 
 @pytest.mark.asyncio
-async def test_request_profile_digest_ignores_messages_and_reasoning_is_redacted(
+async def test_effective_digest_ignores_messages_and_reasoning_is_redacted(
     monkeypatch,
 ):
     provider = _make_provider()
@@ -321,8 +327,8 @@ async def test_request_profile_digest_ignores_messages_and_reasoning_is_redacted
     assert first.request_profile is not None
     assert second.request_profile is not None
     assert (
-        first.request_profile["request_profile_digest"]
-        == second.request_profile["request_profile_digest"]
+        first.request_profile["effective_request_profile_digest"]
+        == second.request_profile["effective_request_profile_digest"]
     )
     changed = ProviderOpenAIOfficial._effective_request_profile(
         payloads={"model": "gpt-4o-mini", "max_tokens": 8_192},
@@ -331,8 +337,8 @@ async def test_request_profile_digest_ignores_messages_and_reasoning_is_redacted
         request_max_retries=1,
     )
     assert (
-        changed["request_profile_digest"]
-        != first.request_profile["request_profile_digest"]
+        changed["effective_request_profile_digest"]
+        != first.request_profile["effective_request_profile_digest"]
     )
     assert first.request_profile["response_model_name"] is None
     assert first.request_profile["reasoning_content_present"] is True
@@ -342,6 +348,142 @@ async def test_request_profile_digest_ignores_messages_and_reasoning_is_redacted
     rendered = json.dumps(first.request_profile, sort_keys=True)
     assert "private reasoning transcript" not in rendered
     assert "first secret" not in rendered
+
+
+@pytest.mark.asyncio
+async def test_concurrent_fast_and_deep_requests_are_isolated(monkeypatch):
+    provider = _make_provider(
+        {
+            "model": "deepseek-v4-pro",
+            "custom_extra_body": {
+                "temperature": 0.25,
+                "top_p": 0.9,
+                "thinking": {"type": "enabled"},
+                "reasoning_effort": "low",
+                "max_tokens": 7,
+                "model": "provider-default-model",
+            },
+        }
+    )
+    provider_config_before = copy.deepcopy(provider.provider_config)
+    custom_extra_body_before = copy.deepcopy(
+        provider.provider_config["custom_extra_body"]
+    )
+    barrier = asyncio.Barrier(2)
+    captured: list[dict[str, object]] = []
+
+    async def fake_create(**kwargs):
+        captured.append(copy.deepcopy(kwargs))
+        await barrier.wait()
+        return _chat_completion(model="deepseek-v4-pro")
+
+    request_client = SimpleNamespace(
+        max_retries=0,
+        chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)),
+    )
+    monkeypatch.setattr(
+        provider, "_client_for_request_attempts", lambda attempts: request_client
+    )
+    try:
+        fast, deep = await asyncio.gather(
+            provider.text_chat(
+                prompt="fast bounded prompt",
+                system_prompt="system",
+                func_tool=None,
+                model="deepseek-v4-pro",
+                max_tokens=8_192,
+                response_format={"type": "json_object"},
+                thinking={"type": "disabled"},
+                reasoning_effort=None,
+                request_max_retries=1,
+            ),
+            provider.text_chat(
+                prompt="deep bounded prompt",
+                system_prompt="system",
+                func_tool=None,
+                model="deepseek-v4-pro",
+                max_tokens=8_192,
+                response_format={"type": "json_object"},
+                thinking={"type": "enabled"},
+                reasoning_effort="high",
+                request_max_retries=1,
+            ),
+        )
+    finally:
+        await provider.terminate()
+
+    assert len(captured) == 2
+    by_mode = {item["extra_body"]["thinking"]["type"]: item for item in captured}
+    fast_request = by_mode["disabled"]
+    deep_request = by_mode["enabled"]
+    assert fast_request["response_format"] == {"type": "json_object"}
+    assert fast_request["max_tokens"] == 8_192
+    assert "reasoning_effort" not in fast_request
+    assert "reasoning_effort" not in fast_request["extra_body"]
+    assert deep_request["response_format"] == {"type": "json_object"}
+    assert deep_request["max_tokens"] == 8_192
+    assert deep_request["reasoning_effort"] == "high"
+    assert all("tools" not in item and "tool_choice" not in item for item in captured)
+    assert fast.request_profile["sdk_max_retries"] == 0
+    assert deep.request_profile["sdk_max_retries"] == 0
+    assert (
+        fast.request_profile["effective_request_profile_digest"]
+        != deep.request_profile["effective_request_profile_digest"]
+    )
+    assert provider.provider_config == provider_config_before
+    assert provider.provider_config["custom_extra_body"] == custom_extra_body_before
+
+
+def test_effective_digest_tracks_safe_sampling_fields_only() -> None:
+    request_client = SimpleNamespace(max_retries=0)
+    base = ProviderOpenAIOfficial._effective_request_profile(
+        payloads={"model": "deepseek-v4-pro", "max_tokens": 8_192},
+        extra_body={"temperature": 0.2},
+        request_client=request_client,
+        request_max_retries=1,
+    )
+    temperature_changed = ProviderOpenAIOfficial._effective_request_profile(
+        payloads={"model": "deepseek-v4-pro", "max_tokens": 8_192},
+        extra_body={"temperature": 0.7},
+        request_client=request_client,
+        request_max_retries=1,
+    )
+    top_p_added = ProviderOpenAIOfficial._effective_request_profile(
+        payloads={"model": "deepseek-v4-pro", "max_tokens": 8_192},
+        extra_body={"temperature": 0.2, "top_p": 0.8},
+        request_client=request_client,
+        request_max_retries=1,
+    )
+    unsafe_added = ProviderOpenAIOfficial._effective_request_profile(
+        payloads={
+            "model": "deepseek-v4-pro",
+            "max_tokens": 8_192,
+            "messages": [{"role": "user", "content": "private prompt"}],
+        },
+        extra_body={
+            "temperature": 0.2,
+            "api_key": "private-key",
+            "headers": {"Authorization": "private-header"},
+            "reasoning": {"content": "private reasoning"},
+        },
+        request_client=request_client,
+        request_max_retries=1,
+    )
+
+    base_digest = base["effective_request_profile_digest"]
+    expected_digest = "sha-256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    observations = (
+        (expected_digest, base_digest),
+        (
+            expected_digest,
+            temperature_changed["effective_request_profile_digest"],
+        ),
+    )
+    assert observations[0][0] == observations[1][0]
+    assert observations[0][1] != observations[1][1]
+    assert base_digest != temperature_changed["effective_request_profile_digest"]
+    assert base_digest != top_p_added["effective_request_profile_digest"]
+    assert base_digest == unsafe_added["effective_request_profile_digest"]
 
 
 def test_create_http_client_uses_openai_httpx_module(monkeypatch):

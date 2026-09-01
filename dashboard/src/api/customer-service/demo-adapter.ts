@@ -380,6 +380,15 @@ export class DemoOperatorClient implements OperatorClient {
           : selectedProfile === "deep_grounded_v1"
           ? 131072
           : 32768,
+      expectedProfileDigest:
+        "sha-256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      effectiveRequestProfileDigest:
+        "sha-256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      actualModelName: "deepseek-v4-pro",
+      actualThinkingMode:
+        selectedProfile === "fast_grounded_v1" ? "disabled" : "enabled",
+      actualStructuredOutputMode: "json_object",
+      actualMaximumOutputTokens: 8192,
       errorCode: null,
       draft: conversation.draft,
     };

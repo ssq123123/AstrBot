@@ -203,6 +203,12 @@ export interface DraftAttempt {
   reasoningEffort?: "high" | null;
   maximumOutputTokens?: number | null;
   contextBudgetTokens?: number | null;
+  expectedProfileDigest?: string | null;
+  effectiveRequestProfileDigest?: string | null;
+  actualModelName?: string | null;
+  actualThinkingMode?: "disabled" | "enabled" | null;
+  actualStructuredOutputMode?: "json_object" | null;
+  actualMaximumOutputTokens?: number | null;
   errorCode: string | null;
   draft: AiDraft | null;
 }

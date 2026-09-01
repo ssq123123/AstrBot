@@ -177,7 +177,7 @@ class GenerateDraftRequest(BaseModel):
     profile_version: str = Field(min_length=1, max_length=16)
     thinking_mode: Literal["disabled", "enabled"]
     reasoning_effort: ReasoningEffort | None
-    request_profile_digest: str = Field(pattern=_DIGEST_PATTERN.pattern)
+    expected_profile_digest: str = Field(pattern=_DIGEST_PATTERN.pattern)
     generation_input_digest: str = Field(pattern=_DIGEST_PATTERN.pattern)
     deadline: AwareDatetime
 
@@ -221,7 +221,8 @@ class GenerationRequestProfile(BaseModel):
     repair_call_count: int = Field(ge=0, le=100)
     reasoning_content_present: bool
     reasoning_characters: int = Field(ge=0, le=9_007_199_254_740_991)
-    request_profile_digest: str = Field(pattern=_DIGEST_PATTERN.pattern)
+    expected_profile_digest: str = Field(pattern=_DIGEST_PATTERN.pattern)
+    effective_request_profile_digest: str = Field(pattern=_DIGEST_PATTERN.pattern)
 
     @model_validator(mode="after")
     def validate_safe_facts(self) -> GenerationRequestProfile:
@@ -620,7 +621,7 @@ def create_generation_app(
             or payload.thinking_mode != expected_thinking
             or payload.reasoning_effort != expected_effort
             or payload.maximum_output_tokens != PROFILE_OUTPUT_TOKENS
-            or payload.request_profile_digest != expected_profile_digest
+            or payload.expected_profile_digest != expected_profile_digest
         ):
             return _error("GENERATION_PROFILE_INVALID", 422)
 
@@ -687,7 +688,7 @@ def create_generation_app(
                     "selected_profile": payload.selected_profile,
                     "profile_version": payload.profile_version,
                     "repair_call_count": 0,
-                    "request_profile_digest": payload.request_profile_digest,
+                    "expected_profile_digest": payload.expected_profile_digest,
                 },
                 strict=True,
             )
@@ -718,7 +719,8 @@ def create_generation_app(
             or request_profile.reasoning_effort != payload.reasoning_effort
             or request_profile.selected_profile != payload.selected_profile
             or request_profile.profile_version != payload.profile_version
-            or request_profile.request_profile_digest != payload.request_profile_digest
+            or request_profile.expected_profile_digest
+            != payload.expected_profile_digest
             or request_profile.reasoning_content_present != bool(reasoning_content)
             or request_profile.reasoning_characters != len(reasoning_content)
             or (

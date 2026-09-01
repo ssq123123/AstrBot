@@ -4,6 +4,7 @@ import copy
 import hashlib
 import inspect
 import json
+import math
 import random
 import re
 from collections.abc import AsyncGenerator, Mapping
@@ -614,13 +615,34 @@ class ProviderOpenAIOfficial(Provider):
     def _profile_digest(profile: Mapping[str, Any]) -> str:
         encoded = json.dumps(
             profile,
-            default=str,
             ensure_ascii=True,
+            allow_nan=False,
             separators=(",", ":"),
             sort_keys=True,
         ).encode("utf-8")
         digest = base64.urlsafe_b64encode(hashlib.sha256(encoded).digest()).rstrip(b"=")
         return "sha-256:" + digest.decode("ascii")
+
+    @staticmethod
+    def _safe_digest_scalar(value: Any) -> bool | int | float | None | str:
+        """Bound an allowlisted scalar without serializing arbitrary request data."""
+        if value is None or isinstance(value, bool):
+            return value
+        if isinstance(value, int):
+            return value if abs(value) <= 9_007_199_254_740_991 else "invalid"
+        if isinstance(value, float):
+            return value if math.isfinite(value) else "invalid"
+        return "invalid"
+
+    @staticmethod
+    def _safe_profile_integer(value: Any, *, minimum: int) -> int | None:
+        if (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and minimum <= value <= 9_007_199_254_740_991
+        ):
+            return value
+        return None
 
     @classmethod
     def _effective_request_profile(
@@ -634,9 +656,38 @@ class ProviderOpenAIOfficial(Provider):
         effective: dict[str, Any] = dict(payloads)
         effective.update(extra_body)
         effective["stream"] = False
+        sampling_fields = (
+            "frequency_penalty",
+            "logprobs",
+            "n",
+            "parallel_tool_calls",
+            "presence_penalty",
+            "seed",
+            "temperature",
+            "top_logprobs",
+            "top_p",
+        )
+        sampling_configuration = {
+            key: cls._safe_digest_scalar(effective[key])
+            for key in sampling_fields
+            if key in effective
+        }
+        safe_thinking_controls = {
+            key: effective[key]
+            for key in (
+                "thinking",
+                "think",
+                "enable_thinking",
+                "thinking_mode",
+                "reasoning_effort",
+            )
+            if key in effective
+        }
         request_facts = {
             "request_model_name": cls._safe_profile_model_name(effective.get("model")),
-            "maximum_output_tokens": effective.get("max_tokens"),
+            "maximum_output_tokens": cls._safe_profile_integer(
+                effective.get("max_tokens"), minimum=1
+            ),
             "token_limit_field": "max_tokens"
             if "max_tokens" in effective
             and "max_completion_tokens" not in effective
@@ -645,7 +696,7 @@ class ProviderOpenAIOfficial(Provider):
             "structured_output_mode": cls._structured_output_mode(
                 effective.get("response_format")
             ),
-            "thinking_mode": cls._thinking_mode(effective),
+            "thinking_mode": cls._thinking_mode(safe_thinking_controls),
             "reasoning_effort": (
                 effective.get("reasoning_effort")
                 if effective.get("reasoning_effort")
@@ -660,21 +711,23 @@ class ProviderOpenAIOfficial(Provider):
             ),
             "tools_enabled": bool(effective.get("tools")),
             "stream": effective.get("stream"),
-            "sdk_max_retries": getattr(request_client, "max_retries", None),
-            "application_maximum_attempts": request_max_retries,
+            "sdk_max_retries": cls._safe_profile_integer(
+                getattr(request_client, "max_retries", None), minimum=0
+            ),
+            "application_maximum_attempts": cls._safe_profile_integer(
+                request_max_retries, minimum=1
+            ),
         }
         digest_material = {
-            "effective_request_configuration": {
-                key: value for key, value in effective.items() if key != "messages"
-            },
             "request_facts": request_facts,
+            "sampling_configuration": sampling_configuration,
         }
         return {
             **request_facts,
             "response_model_name": None,
             "reasoning_content_present": False,
             "reasoning_characters": 0,
-            "request_profile_digest": cls._profile_digest(digest_material),
+            "effective_request_profile_digest": cls._profile_digest(digest_material),
         }
 
     async def _query(
