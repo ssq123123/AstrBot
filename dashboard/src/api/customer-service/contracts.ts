@@ -96,6 +96,22 @@ export interface CustomerContext extends CustomerSummary {
   history: CustomerHistoryItem[];
 }
 
+export interface AutoReplyStatus {
+  sourceMessageId: string;
+  attemptId: string;
+  draftId: string | null;
+  stage: DraftAttemptStage;
+  state: DraftAttemptState;
+  disposition: "PENDING" | "AUTHORIZED" | "ESCALATED" | "STALE";
+  groundingStatus: DraftGroundingStatus | null;
+  riskLevel: DraftRiskLevel | null;
+  riskCodes: string[];
+  decisionSource: "AUTOMATIC_POLICY" | null;
+  requestId: string | null;
+  deliveryStatus: MessageDeliveryStatus | null;
+  reasonCode: string | null;
+}
+
 export interface ConversationDetail {
   id: string;
   accountId: string;
@@ -114,6 +130,7 @@ export interface ConversationDetail {
   tags: string[];
   draftGenerateAvailable: boolean;
   draftGenerateUnavailableReason: DraftGenerateUnavailableReason | null;
+  autoReplyStatus?: AutoReplyStatus | null;
 }
 
 export interface CursorPage<T> {

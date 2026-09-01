@@ -48,6 +48,7 @@
     "newMessages": "View new messages",
     "loadOlder": "Load older messages",
     "retry": "Retry",
+    "escalated": "Escalated for human handling",
     "status": {
       "queued": "Waiting to submit",
       "sending": "Submitting",
@@ -56,6 +57,46 @@
       "failed": "Send failed",
       "unknown": "Send outcome unknown. Do not send again",
       "cancelled": "Cancelled"
+    }
+  },
+  "autoReply": {
+    "title": "Automatic handling status",
+    "flowLabel": "Automatic reply processing flow",
+    "dispositions": {
+      "PENDING": "Evaluating",
+      "AUTHORIZED": "Authorized",
+      "ESCALATED": "Human review",
+      "STALE": "Stale"
+    },
+    "flow": {
+      "received": "Received",
+      "retrieval": "Retrieval",
+      "generation": "Generation",
+      "policy": "Policy check",
+      "authorized": "Authorized",
+      "escalated": "Human review",
+      "stale": "Stale",
+      "request": "Send request",
+      "delivery": "Delivery",
+      "queued": "Queued",
+      "sending": "Sending",
+      "accepted": "Accepted",
+      "sent": "Submitted",
+      "failed": "Failed",
+      "unknown": "Unknown",
+      "cancelled": "Cancelled"
+    },
+    "fields": {
+      "sourceMessage": "Source message",
+      "attempt": "Attempt",
+      "draft": "Draft",
+      "stage": "Stage / state",
+      "grounding": "Grounding",
+      "risk": "Risk",
+      "decision": "Decision source",
+      "request": "Request",
+      "delivery": "Delivery",
+      "reason": "Reason"
     }
   },
   "draft": {

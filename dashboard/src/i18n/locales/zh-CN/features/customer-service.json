@@ -48,6 +48,7 @@
     "newMessages": "查看新消息",
     "loadOlder": "加载更早消息",
     "retry": "重试",
+    "escalated": "已转人工处理",
     "status": {
       "queued": "等待提交",
       "sending": "正在提交",
@@ -56,6 +57,46 @@
       "failed": "发送失败",
       "unknown": "发送结果未知，禁止重复发送",
       "cancelled": "已取消"
+    }
+  },
+  "autoReply": {
+    "title": "自动处理状态",
+    "flowLabel": "自动回复处理流程",
+    "dispositions": {
+      "PENDING": "规则判定中",
+      "AUTHORIZED": "已授权发送",
+      "ESCALATED": "已转人工",
+      "STALE": "上下文已失效"
+    },
+    "flow": {
+      "received": "收到消息",
+      "retrieval": "知识检索",
+      "generation": "生成回复",
+      "policy": "规则判定",
+      "authorized": "自动通过",
+      "escalated": "转人工",
+      "stale": "已失效",
+      "request": "创建发送请求",
+      "delivery": "等待发送",
+      "queued": "等待提交",
+      "sending": "发送中",
+      "accepted": "Gateway 已接收",
+      "sent": "已提交微信",
+      "failed": "发送失败",
+      "unknown": "结果未知",
+      "cancelled": "已取消"
+    },
+    "fields": {
+      "sourceMessage": "来源消息",
+      "attempt": "生成 Attempt",
+      "draft": "Draft",
+      "stage": "阶段 / 状态",
+      "grounding": "知识支撑",
+      "risk": "风险",
+      "decision": "决策来源",
+      "request": "发送 Request",
+      "delivery": "发送状态",
+      "reason": "原因码"
     }
   },
   "draft": {

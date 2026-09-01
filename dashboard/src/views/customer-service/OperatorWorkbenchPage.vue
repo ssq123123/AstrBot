@@ -8,6 +8,7 @@ import {
 import { useModuleI18n } from "@/i18n/composables";
 import { useCustomizerStore } from "@/stores/customizer";
 import AiDraftPanel from "./components/AiDraftPanel.vue";
+import AutoReplyStatus from "./components/AutoReplyStatus.vue";
 import ConversationQueue from "./components/ConversationQueue.vue";
 import CustomerContextPanel from "./components/CustomerContextPanel.vue";
 import MessageTimeline from "./components/MessageTimeline.vue";
@@ -544,6 +545,11 @@ onBeforeUnmount(() => {
               </v-chip>
             </div>
           </header>
+
+          <AutoReplyStatus
+            v-if="selectedConversation.autoReplyStatus"
+            :status="selectedConversation.autoReplyStatus"
+          />
 
           <MessageTimeline
             :conversation-id="selectedConversation.id"

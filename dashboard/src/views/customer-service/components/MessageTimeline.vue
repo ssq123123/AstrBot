@@ -201,7 +201,10 @@ watch(messageSignature, (_, previous) => {
                 />
               </div>
               <div
-                v-if="message.author === 'operator'"
+                v-if="
+                  message.status &&
+                  (message.author === 'operator' || message.author === 'bot')
+                "
                 class="delivery-status"
                 :class="`delivery-status--${message.status || 'none'}`"
                 :role="message.status === 'unknown' ? 'alert' : 'status'"
@@ -236,6 +239,7 @@ watch(messageSignature, (_, previous) => {
                     {{ message.failureReason || tm("timeline.status.failed") }}
                   </span>
                   <v-btn
+                    v-if="message.author === 'operator'"
                     size="x-small"
                     variant="text"
                     color="error"
@@ -248,6 +252,7 @@ watch(messageSignature, (_, previous) => {
                   >
                     {{ tm("timeline.retry") }}
                   </v-btn>
+                  <span v-else>{{ tm("timeline.escalated") }}</span>
                 </template>
                 <template v-else-if="message.status === 'unknown'">
                   <v-icon
@@ -256,6 +261,9 @@ watch(messageSignature, (_, previous) => {
                     color="error"
                   />
                   <strong>{{ tm("timeline.status.unknown") }}</strong>
+                  <span v-if="message.author === 'bot'">
+                    {{ tm("timeline.escalated") }}
+                  </span>
                 </template>
                 <template v-else-if="message.status === 'cancelled'">
                   <v-icon icon="mdi-cancel" size="14" />
